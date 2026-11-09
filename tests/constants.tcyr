@@ -84,4 +84,10 @@ assert_eq(_pbr_ln2(), f64_ln(F64_TWO), "_pbr_ln2 == ln(2)");
 assert_eq(_atm_eps15(), _pbr_eps15(), "the 1e-15 family agrees across modules");
 assert_eq(_trace_eps10(), _cie_eps10(), "the 1e-10 family agrees across modules");
 
+test_group("bit patterns compared raw");
+# src/spectral_cie.cyr _cri_tcs_xyz compares Spd_start_nm / Spd_step_nm against these literals as
+# integers (2.15.2), so each literal must be exactly the bits of the f64 it stands for.
+assert_eq(f64_from(380), 0x4077C00000000000, "0x4077C00000000000 is 380.0");
+assert_eq(f64_from(5), 0x4014000000000000, "0x4014000000000000 is 5.0");
+
 var r = assert_summary();

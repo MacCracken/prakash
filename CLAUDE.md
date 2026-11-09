@@ -5,8 +5,9 @@
 **Prakash** (Sanskrit: light/illumination) — Optics and light simulation — ray optics, wave optics, spectral math, lens geometry, PBR
 
 - **Language**: Cyrius (ported from Rust; the `rust-old/` archive was removed in 2.2.3)
-- **Type**: Cyrius library — `src/` modules bundled by `cyrius distlib` into `dist/prakash.cyr`
-  (math-only) and `dist/prakash-ai.cyr` (adds the sandhi HTTP/TLS AI client)
+- **Type**: Cyrius library — `src/` modules bundled by `cyrius distlib --all` into `dist/prakash.cyr`
+  (math-only), `dist/prakash-fft.cyr` (adds the 2D-FFT surface, `wave_pattern_fft`, which needs
+  hisab) and `dist/prakash-ai.cyr` (adds the sandhi HTTP/TLS AI client)
 - **License**: GPL-3.0
 - **Toolchain pin**: cyrius 6.7.18 — single source of truth is `cyrius = "..."` in `cyrius.cyml`
 - **Version**: SemVer, currently 2.15.x. `VERSION` is the single source; `cyrius.cyml`
@@ -61,11 +62,12 @@ soorat, kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architect
 9. If audit heavy → return to step 5
 10. Documentation — update CHANGELOG, roadmap, docs
 11. Version check — `VERSION` bumped; `cyrius.cyml` picks it up via `${file:VERSION}`
-12. Regenerate the bundles — `cyrius distlib && cyrius distlib ai && ./scripts/sync-deps-sidecar.sh`,
+12. Regenerate the bundles — `cyrius distlib --all && ./scripts/sync-deps-sidecar.sh`,
     then confirm `git diff dist/` is what you expect. ⚠ `cyrius distlib` OVERWRITES the
-    `.deps` sidecars with a list compile-verified with hisab in scope, which is false for
-    a hisab-free consumer; the sync script must run after it, every time (CI does exactly
-    this and diffs). `cyrius distlib --check` reads STALE afterwards by design
+    `.deps` sidecars with the pinned stdlib's include closure, which is short for a consumer
+    on an older snapshot (refused at the 6.6.13 floor); the sync script must run after it,
+    every time (CI does exactly this and diffs). `cyrius distlib --check` reads STALE
+    afterwards by design
 13. Return to step 1
 
 ### Task Sizing
@@ -141,8 +143,10 @@ soorat, kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architect
 - **Borrow the pointer, don't copy the struct** — the bump allocator never frees, so a
   per-call scratch buffer is a leak. Prefer stack locals (`var f = 0; ... &f`).
 - **Vec arena over hashmap** — when indices are known, direct access beats hashing.
-- **Profile-gate optional deps** — `[lib]` vs `[lib.ai]` in `cyrius.cyml`; consumers pick
-  ONE bundle, and `dist/prakash.cyr` must stay free of sandhi/TLS/net symbols (CI greps).
+- **Profile-gate optional deps** — `[lib]` vs `[lib.fft]` vs `[lib.ai]` in `cyrius.cyml`;
+  consumers pick ONE bundle. `dist/prakash.cyr` must stay free of sandhi/TLS/net symbols (CI
+  greps) and of any call to hisab: only `src/wave_pattern_fft.cyr` calls `num_fft`, and
+  `[deps.hisab]` is `scope = "test"` so it never reaches a consumer's resolve.
 - **sakshi tracing on operations** — `_prk_trace("op")` at operation entry, level set by
   `prakash_set_log_level`.
 - ⚠ **`x == 0` on a float is a BIT compare, and `f64_neg(+0)` is −0 from cyrius 6.6.8.**

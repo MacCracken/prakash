@@ -1,0 +1,769 @@
+# wave_nim test suite — negative-index media and the Veselago-Pendry lens (2.15.2).
+#
+# References, none of them this code:
+# - Kramers-Kronig: Re chi(w) rebuilt here from Im chi alone, (2/pi) int (w' Im chi(w') -
+#   w Im chi(w))/(w'^2 - w^2) dw' on w' = tan(u), for the Drude, Lorentz and split-ring responses.
+#   It ties each real part to its imaginary part, so the time convention (the sign of Im) is pinned
+#   to causality, not to a formula.
+# - ray_fresnel's fresnel_amplitudes (pinned against Maxwell's boundary conditions as a 6x6
+#   system in its own suite) for every mu = 1 interface, and multilayer_rta (the 2.10.0 complex
+#   TMM) for every mu = 1 slab at a propagating kx.
+# - The slab's boundary conditions solved here as a 4x4 complex system (E and (1/mu) dE/dz
+#   continuous for TE, H and (1/eps) dH/dz for TM), for double-negative, lossy and evanescent cases
+#   no other module reaches.
+# - Rays traced here through a slab with nim_snell alone: at n = -1 every angle meets at d - a.
+# - Physics: n^2 = eps mu and n = eps z; Re n < 0 exactly where eps'|mu| + mu'|eps| < 0
+#   (Depine & Lakhtakia); electromagnetic duality (eps <-> mu swaps s and p); R + T = 1 without
+#   loss; r = 0 and T = 1 into eps = mu = -1 at every angle; Pendry's T = 1 for every kx; the
+#   split ring's magnetic plasma frequency w0/sqrt(1 - F) (Pendry 1999); Smith et al.'s half-transfer
+#   point ln(2/delta)/d.
+
+include "src/error.cyr"
+include "src/ray_core.cyr"
+include "src/ray_fresnel.cyr"
+include "src/wave_core.cyr"
+include "src/wave_diffraction.cyr"
+include "src/wave_nim.cyr"
+
+fn _fd(num, den) { return f64_div(f64_from(num), f64_from(den)); }
+fn _near(a, b, tol) { return f64_le(f64_abs(f64_sub(a, b)), tol); }
+fn _assert_near(a, b, tol, msg) { assert(_near(a, b, tol), msg); }
+fn _assert_rel(a, b, rel, msg) { assert(_near(a, b, f64_mul(rel, f64_abs(b))), msg); }
+fn _is_nan(x) { return (x & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000; }
+fn _sq(x) { return f64_mul(x, x); }
+fn _abs2(re, im) { return f64_add(_sq(re), _sq(im)); }
+
+var Z = f64_from(0);
+var ONE = F64_ONE;
+var M1 = f64_neg(F64_ONE);
+var INF = 0x7FF0000000000000;
+var NAN = 0x7FF8000000000000;
+var T12 = _fd(1, 1000000000000);
+var T10 = _fd(1, 10000000000);
+
+alloc_init();
+var e = 0;
+var c = alloc(16);
+var c2 = alloc(16);
+
+# ── Index and impedance ────────
+test_group("nim_index");
+assert_eq(nim_index(M1, Z, M1, Z, c), PK_ERR_NONE, "eps = mu = -1: success");
+assert_eq(load64(c), M1, "eps = mu = -1: n = -1");
+assert_eq(load64(c + 8), Z, "eps = mu = -1: Im n = +0");
+assert_eq(nim_index(f64_from(-4), Z, M1, Z, c), PK_ERR_NONE, "eps = -4, mu = -1");
+assert_eq(load64(c), f64_from(-2), "eps = -4, mu = -1: n = -2");
+assert_eq(nim_index(_fd(225, 100), Z, ONE, Z, c), PK_ERR_NONE, "glass");
+assert_eq(load64(c), _fd(15, 10), "glass: n = 1.5");
+# A single-negative medium: n is imaginary, the wave evanescent.
+assert_eq(nim_index(f64_from(-4), Z, ONE, Z, c), PK_ERR_NONE, "eps = -4, mu = 1");
+assert_eq(load64(c), Z, "single negative: Re n = 0");
+assert_eq(load64(c + 8), F64_TWO, "single negative: n = 2i");
+# n^2 = eps mu, Im n >= 0, and Re n < 0 exactly where eps'|mu| + mu'|eps| < 0, on a grid of
+# passive media. Neither check uses a square root.
+var _dl_bad = 0;
+var _sq_bad = 0;
+for (var _a = 0; _a < 9; _a = _a + 1) {
+    for (var _b = 0; _b < 9; _b = _b + 1) {
+        var er = _fd(_a * 5 - 20, 10);
+        var ei = _fd(_b * _b, 20);
+        var mr = _fd(17 - _b * 4, 10);
+        var mi = _fd(_a, 7);
+        if (nim_index(er, ei, mr, mi, c) != PK_ERR_NONE) { _sq_bad = _sq_bad + 1; }
+        var nr = load64(c);
+        var ni = load64(c + 8);
+        var pr = f64_sub(_sq(nr), _sq(ni));
+        var pi = f64_mul(F64_TWO, f64_mul(nr, ni));
+        var wr = f64_sub(f64_mul(er, mr), f64_mul(ei, mi));
+        var wi = f64_add(f64_mul(er, mi), f64_mul(ei, mr));
+        var okr = _near(pr, wr, f64_mul(T12, f64_add(ONE, f64_abs(wr))));
+        var oki = _near(pi, wi, f64_mul(T12, f64_add(ONE, f64_abs(wi))));
+        if ((okr & oki) == 0) {
+            _sq_bad = _sq_bad + 1;
+        }
+        if (f64_lt(ni, Z) == 1) { _sq_bad = _sq_bad + 1; }
+        var dl = f64_add(f64_mul(er, ganita_f64_hypot(mr, mi)), f64_mul(mr, ganita_f64_hypot(er, ei)));
+        if (f64_gt(f64_abs(dl), _fd(1, 1000000)) == 1) {
+            if (f64_lt(dl, Z) != f64_lt(nr, Z)) { _dl_bad = _dl_bad + 1; }
+        }
+    }
+}
+assert_eq(_sq_bad, 0, "81 passive media: n^2 = eps mu with Im n >= 0");
+assert_eq(_dl_bad, 0, "81 passive media: Re n < 0 exactly where eps'|mu| + mu'|eps| < 0");
+assert_eq(nim_index(ONE, f64_neg(_fd(1, 100)), ONE, Z, c), PK_ERR_INVALID_PARAMETER, "gain refused");
+assert_eq(nim_index(ONE, Z, ONE, f64_neg(_fd(1, 100)), c), PK_ERR_INVALID_PARAMETER, "magnetic gain refused");
+assert_eq(nim_index(M1, 0x8000000000000000, M1, 0x8000000000000000, c), PK_ERR_NONE, "a -0 loss reads as +0");
+assert_eq(load64(c), M1, "eps = mu = -1 - 0i: still n = -1");
+assert_eq(nim_index(NAN, Z, ONE, Z, c), PK_ERR_INVALID_PARAMETER, "NaN refused");
+assert_eq(nim_index(ONE, Z, ONE, Z, 0), PK_ERR_INVALID_PARAMETER, "null out refused");
+
+test_group("nim_impedance");
+assert_eq(nim_impedance(M1, Z, M1, Z, c), PK_ERR_NONE, "eps = mu = -1");
+assert_eq(load64(c), ONE, "eps = mu = -1: z = 1, matched to vacuum");
+assert_eq(nim_impedance(f64_from(-4), Z, M1, Z, c), PK_ERR_NONE, "eps = -4, mu = -1");
+assert_eq(load64(c), _fd(1, 2), "eps = -4, mu = -1: z = 1/2 > 0");
+# n = eps z, and z^2 = mu/eps with Re z >= 0, on the same grid.
+var _z_bad = 0;
+for (var _a2 = 0; _a2 < 9; _a2 = _a2 + 1) {
+    for (var _b2 = 0; _b2 < 9; _b2 = _b2 + 1) {
+        var er2 = _fd(_a2 * 5 - 21, 10);
+        var ei2 = _fd(_b2 * _b2, 20);
+        var mr2 = _fd(17 - _b2 * 4, 10);
+        var mi2 = _fd(_a2, 7);
+        if (nim_impedance(er2, ei2, mr2, mi2, c) != PK_ERR_NONE) { _z_bad = _z_bad + 1; }
+        if (nim_index(er2, ei2, mr2, mi2, c2) != PK_ERR_NONE) { _z_bad = _z_bad + 1; }
+        var ezr = f64_sub(f64_mul(er2, load64(c)), f64_mul(ei2, load64(c + 8)));
+        var ezi = f64_add(f64_mul(er2, load64(c + 8)), f64_mul(ei2, load64(c)));
+        var tol = f64_mul(T12, f64_add(ONE, ganita_f64_hypot(ezr, ezi)));
+        if ((_near(ezr, load64(c2), tol) & _near(ezi, load64(c2 + 8), tol)) == 0) { _z_bad = _z_bad + 1; }
+        if (f64_lt(load64(c), Z) == 1) { _z_bad = _z_bad + 1; }
+    }
+}
+assert_eq(_z_bad, 0, "81 passive media: n = eps z, Re z >= 0");
+assert_eq(nim_impedance(Z, Z, ONE, Z, c), PK_ERR_INVALID_PARAMETER, "eps = 0 refused");
+
+test_group("nim_index_real");
+assert_eq(nim_index_real(M1, M1), M1, "-1, -1: -1");
+assert_eq(nim_index_real(f64_from(-9), M1), f64_from(-3), "-9, -1: -3");
+assert_eq(nim_index_real(f64_from(4), ONE), F64_TWO, "4, 1: 2");
+assert_eq(nim_index_real(Z, M1), Z, "eps = 0: 0");
+assert(_is_nan(nim_index_real(M1, ONE)) == 1, "single negative: NaN");
+assert(_is_nan(nim_index_real(ONE, M1)) == 1, "single negative (mu): NaN");
+assert(_is_nan(nim_index_real(INF, ONE)) == 1, "eps = inf refused");
+
+# ── Drude, Lorentz, split ring ────────
+test_group("Kramers-Kronig");
+# Re chi(w) from Im chi alone. kind: 0 Drude (chi = eps - eps_inf), 1 Lorentz (chi = eps - bg),
+# 2 split ring (chi = mu - (1 - F)). Params in globals so one integrator serves all three.
+var _kk_kind = 0;
+var _kk_o = alloc(16);
+fn _kk_im(w) {
+    var o = _kk_o;
+    if (_kk_kind == 0) { var r0 = nim_drude(w, ONE, F64_TWO, _fd(1, 10), o); }
+    if (_kk_kind == 1) { var r1 = nim_lorentz(w, Z, F64_TWO, ONE, _fd(1, 10), o); }
+    if (_kk_kind == 2) { var r2 = nim_srr_permeability(w, _fd(4, 10), ONE, _fd(5, 100), o); }
+    return load64(o + 8);
+}
+fn _kk_re(w) {
+    var n = 2000;
+    var h = f64_div(F64_PI_2, f64_from(n));
+    var f0 = f64_mul(w, _kk_im(w));
+    var s = f64_from(0);
+    for (var k = 0; k < n; k = k + 1) {
+        var u = f64_mul(f64_add(f64_from(k), F64_HALF), h);
+        var cu = _prk_cos(u);
+        var wp = f64_div(_prk_sin(u), cu);
+        var den = f64_sub(_sq(wp), _sq(w));
+        if (f64_gt(f64_abs(den), _fd(1, 1000000000000)) == 1) {
+            s = f64_add(s, f64_div(f64_div(f64_sub(f64_mul(wp, _kk_im(wp)), f0), den), _sq(cu)));
+        }
+    }
+    return f64_mul(f64_div(F64_TWO, F64_PI), f64_mul(s, h));
+}
+var _kk_w = alloc(32);
+store64(_kk_w, _fd(1, 2));
+store64(_kk_w + 8, _fd(97, 100));
+store64(_kk_w + 16, _fd(13, 10));
+store64(_kk_w + 24, f64_from(3));
+for (var _kw = 0; _kw < 4; _kw = _kw + 1) {
+    var w = load64(_kk_w + _kw * 8);
+    _kk_kind = 0;
+    var _rd = nim_drude(w, ONE, F64_TWO, _fd(1, 10), c);
+    _assert_near(_kk_re(w), f64_sub(load64(c), ONE), T10, "Drude: Re from Im (KK)");
+    _kk_kind = 1;
+    var _rl = nim_lorentz(w, Z, F64_TWO, ONE, _fd(1, 10), c);
+    _assert_near(_kk_re(w), load64(c), T10, "Lorentz: Re from Im (KK)");
+    _kk_kind = 2;
+    var _rs = nim_srr_permeability(w, _fd(4, 10), ONE, _fd(5, 100), c);
+    _assert_near(_kk_re(w), f64_sub(load64(c), _fd(6, 10)), T10, "split ring: Re from Im (KK)");
+}
+
+test_group("nim_drude");
+assert_eq(nim_drude(ONE, ONE, F64_TWO, _fd(1, 10), c), PK_ERR_NONE, "success");
+assert(f64_gt(load64(c + 8), Z) == 1, "Im eps > 0: absorbing, e^(-i w t)");
+assert(f64_lt(load64(c), Z) == 1, "below the plasma frequency: Re eps < 0");
+# No damping: eps = 1 - wp^2/w^2, zero at w = wp.
+assert_eq(nim_drude(F64_TWO, ONE, F64_TWO, Z, c), PK_ERR_NONE, "lossless");
+assert_eq(load64(c), Z, "lossless: Re eps = 0 at w = wp");
+assert_eq(load64(c + 8), Z, "lossless: Im eps = +0");
+# The f-sum rule: int_0^inf w Im eps dw = pi wp^2/2, by the midpoint rule on w = g tan(u).
+var _fs = f64_from(0);
+for (var _k = 0; _k < 4000; _k = _k + 1) {
+    var _u = f64_mul(f64_add(f64_from(_k), F64_HALF), f64_div(F64_PI_2, f64_from(4000)));
+    var _wq = f64_mul(_fd(3, 10), f64_div(_prk_sin(_u), _prk_cos(_u)));
+    var _rr = nim_drude(_wq, ONE, F64_TWO, _fd(3, 10), c);
+    _fs = f64_add(_fs, f64_div(f64_mul(_fd(3, 10), f64_mul(_wq, load64(c + 8))), _sq(_prk_cos(_u))));
+}
+_fs = f64_mul(_fs, f64_div(F64_PI_2, f64_from(4000)));
+_assert_rel(_fs, f64_mul(F64_PI_2, f64_from(4)), T10, "f-sum rule: pi wp^2/2");
+assert_eq(nim_drude(Z, ONE, F64_TWO, Z, c), PK_ERR_INVALID_PARAMETER, "w = 0 refused");
+assert_eq(nim_drude(ONE, ONE, F64_TWO, f64_neg(ONE), c), PK_ERR_INVALID_PARAMETER, "gamma < 0 refused");
+assert_eq(nim_drude(ONE, NAN, F64_TWO, Z, c), PK_ERR_INVALID_PARAMETER, "NaN eps_inf refused");
+assert_eq(nim_drude(ONE, ONE, F64_TWO, Z, 0), PK_ERR_INVALID_PARAMETER, "null out refused");
+
+test_group("nim_lorentz");
+assert_eq(nim_lorentz(Z, _fd(3, 2), F64_TWO, ONE, _fd(1, 10), c), PK_ERR_NONE, "static");
+assert_eq(load64(c), _fd(7, 2), "static: background + strength");
+assert_eq(load64(c + 8), Z, "static: Im = 0");
+assert_eq(nim_lorentz(ONE, Z, F64_TWO, ONE, _fd(1, 10), c), PK_ERR_NONE, "on resonance");
+_assert_rel(load64(c + 8), f64_from(20), T12, "on resonance: Im = strength w0/gamma");
+_assert_near(load64(c), Z, T12, "on resonance: Re = background");
+assert_eq(nim_lorentz(f64_from(1000), _fd(3, 2), F64_TWO, ONE, _fd(1, 10), c), PK_ERR_NONE, "far above");
+_assert_near(load64(c), _fd(3, 2), _fd(1, 100000), "far above: the background");
+# Just above w0 with little damping, Re < 0: the band a negative eps or mu lives in.
+assert_eq(nim_lorentz(_fd(11, 10), ONE, F64_TWO, ONE, _fd(1, 100), c), PK_ERR_NONE, "just above");
+assert(f64_lt(load64(c), Z) == 1, "just above resonance: Re < 0");
+assert_eq(nim_lorentz(ONE, Z, F64_TWO, ONE, Z, c), PK_ERR_DIVISION_BY_ZERO, "lossless at resonance: infinite");
+assert_eq(nim_lorentz(ONE, Z, f64_neg(ONE), ONE, Z, c), PK_ERR_INVALID_PARAMETER, "negative strength refused");
+assert_eq(nim_lorentz(ONE, Z, ONE, Z, Z, c), PK_ERR_INVALID_PARAMETER, "w0 = 0 refused");
+assert_eq(nim_lorentz(f64_neg(ONE), Z, ONE, ONE, Z, c), PK_ERR_INVALID_PARAMETER, "w < 0 refused");
+
+test_group("nim_srr_permeability");
+var F = _fd(4, 10);
+assert_eq(nim_srr_permeability(Z, F, ONE, _fd(1, 10), c), PK_ERR_NONE, "static");
+assert_eq(load64(c), ONE, "static: mu = 1");
+assert_eq(nim_srr_permeability(f64_from(100000), F, ONE, _fd(1, 10), c), PK_ERR_NONE, "far above");
+_assert_near(load64(c), _fd(6, 10), _fd(1, 1000000), "far above: 1 - F");
+# Pendry 1999: lossless, Re mu = 0 at the magnetic plasma frequency w0/sqrt(1 - F).
+var WMP = f64_div(ONE, f64_sqrt(f64_sub(ONE, F)));
+assert_eq(nim_srr_permeability(WMP, F, ONE, Z, c), PK_ERR_NONE, "at w_mp");
+_assert_near(load64(c), Z, T12, "Re mu = 0 at w0/sqrt(1 - F)");
+assert_eq(nim_srr_permeability(_fd(11, 10), F, ONE, Z, c), PK_ERR_NONE, "between w0 and w_mp");
+assert(f64_lt(load64(c), Z) == 1, "mu < 0 between w0 and w_mp");
+assert_eq(nim_srr_permeability(f64_mul(WMP, _fd(11, 10)), F, ONE, Z, c), PK_ERR_NONE, "above w_mp");
+assert(f64_gt(load64(c), Z) == 1, "mu > 0 above w_mp");
+assert_eq(nim_srr_permeability(ONE, F, ONE, Z, c), PK_ERR_DIVISION_BY_ZERO, "lossless at w0: infinite");
+assert_eq(nim_srr_permeability(ONE, ONE, ONE, _fd(1, 10), c), PK_ERR_INVALID_PARAMETER, "F = 1 refused");
+assert_eq(nim_srr_permeability(ONE, f64_neg(F), ONE, _fd(1, 10), c), PK_ERR_INVALID_PARAMETER, "F < 0 refused");
+
+# ── Snell ────────
+test_group("nim_snell");
+var TH = _fd(4, 10);
+var _t2 = nim_snell(ONE, M1, TH, &e);
+assert_eq(e, PK_ERR_NONE, "into n = -1: success");
+_assert_near(_t2, f64_neg(TH), _fd(1, 1000000000000000), "into n = -1: theta2 = -theta1");
+_t2 = nim_snell(ONE, _fd(-15, 10), TH, &e);
+assert(f64_lt(_t2, Z) == 1, "into n = -1.5: negative refraction");
+_assert_near(f64_mul(_fd(-15, 10), _prk_sin(_t2)), _prk_sin(TH), T12, "n1 sin1 = n2 sin2, signed");
+_assert_rel(_t2, f64_neg(ray_snell(ONE, _fd(15, 10), TH, &e)), T12, "mirror of ordinary refraction into 1.5");
+_t2 = nim_snell(f64_from(-2), f64_from(-3), TH, &e);
+assert(f64_gt(_t2, Z) == 1, "between two negative media: positive refraction");
+_t2 = nim_snell(_fd(15, 10), M1, _fd(9, 10), &e);
+assert((_is_nan(_t2) & (e == PK_ERR_TIR)) == 1, "past the critical angle into |n| = 1: TIR");
+_t2 = nim_snell(Z, M1, TH, &e);
+assert((_is_nan(_t2) & (e == PK_ERR_INVALID_INDEX)) == 1, "n1 = 0 refused");
+_t2 = nim_snell(ONE, M1, F64_PI, &e);
+assert((_is_nan(_t2) & (e == PK_ERR_INVALID_ANGLE)) == 1, "theta = pi refused");
+
+# ── Fresnel ────────
+test_group("nim_fresnel against ray_fresnel (mu = 1)");
+var fr = alloc(sizeof(NimFresnel));
+var fa = alloc(sizeof(FresnelAmplitudes));
+# (eps2 as n + ik squared) for glass, a metal, and a weak absorber; vacuum incidence; 0..80 deg.
+var _fm = alloc(48);
+store64(_fm, _fd(15, 10));
+store64(_fm + 8, Z);
+store64(_fm + 16, _fd(14, 100));
+store64(_fm + 24, _fd(33, 10));
+store64(_fm + 32, _fd(2, 1));
+store64(_fm + 40, _fd(3, 100));
+var _fbad = 0;
+for (var _m = 0; _m < 3; _m = _m + 1) {
+    var nn = load64(_fm + _m * 16);
+    var kk = load64(_fm + _m * 16 + 8);
+    var e2r = f64_mul(f64_sub(nn, kk), f64_add(nn, kk));
+    var e2i = f64_mul(f64_mul(F64_TWO, nn), kk);
+    for (var _d = 0; _d <= 8; _d = _d + 1) {
+        var th = f64_mul(_fd(_d * 10, 180), F64_PI);
+        if (nim_fresnel(ONE, ONE, e2r, e2i, ONE, Z, th, fr) != PK_ERR_NONE) { _fbad = _fbad + 1; }
+        if (fresnel_amplitudes(ONE, nn, kk, _prk_cos(th), fa) != PK_ERR_NONE) { _fbad = _fbad + 1; }
+        var tol = _fd(1, 100000000000);
+        if (_near(NimFresnel_rs_re(fr), FresnelAmplitudes_rs_re(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_rs_im(fr), FresnelAmplitudes_rs_im(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_rp_re(fr), FresnelAmplitudes_rp_re(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_rp_im(fr), FresnelAmplitudes_rp_im(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_ts_re(fr), FresnelAmplitudes_ts_re(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_ts_im(fr), FresnelAmplitudes_ts_im(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_tp_re(fr), FresnelAmplitudes_tp_re(fa), tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_tp_im(fr), FresnelAmplitudes_tp_im(fa), tol) == 0) { _fbad = _fbad + 1; }
+        var tsa = _abs2(FresnelAmplitudes_ts_re(fa), FresnelAmplitudes_ts_im(fa));
+        var tsf = f64_mul(FresnelAmplitudes_flux_s(fa), tsa);
+        var tpa = _abs2(FresnelAmplitudes_tp_re(fa), FresnelAmplitudes_tp_im(fa));
+        var tpf = f64_mul(FresnelAmplitudes_flux_p(fa), tpa);
+        if (_near(NimFresnel_trans_s(fr), tsf, tol) == 0) { _fbad = _fbad + 1; }
+        if (_near(NimFresnel_trans_p(fr), tpf, tol) == 0) { _fbad = _fbad + 1; }
+    }
+}
+assert_eq(_fbad, 0, "glass, metal, absorber at 0..80 deg: every amplitude and T as fresnel_amplitudes");
+
+test_group("nim_fresnel into negative media");
+# eps = mu = -1 from vacuum: matched at every angle.
+var _mbad = 0;
+for (var _d2 = 0; _d2 <= 8; _d2 = _d2 + 1) {
+    var th2 = f64_mul(_fd(_d2 * 10, 180), F64_PI);
+    if (nim_fresnel(ONE, ONE, M1, Z, M1, Z, th2, fr) != PK_ERR_NONE) { _mbad = _mbad + 1; }
+    if (_near(NimFresnel_refl_s(fr), Z, T12) == 0) { _mbad = _mbad + 1; }
+    if (_near(NimFresnel_refl_p(fr), Z, T12) == 0) { _mbad = _mbad + 1; }
+    if (_near(NimFresnel_trans_s(fr), ONE, T12) == 0) { _mbad = _mbad + 1; }
+    if (_near(NimFresnel_trans_p(fr), ONE, T12) == 0) { _mbad = _mbad + 1; }
+}
+assert_eq(_mbad, 0, "eps = mu = -1: R = 0, T = 1 at 0..80 deg");
+# A mismatched double-negative medium: lossless, so R + T = 1, for s and p.
+var _ebad = 0;
+for (var _d3 = 0; _d3 <= 8; _d3 = _d3 + 1) {
+    var th3 = f64_mul(_fd(_d3 * 10, 180), F64_PI);
+    if (nim_fresnel(ONE, ONE, f64_from(-3), Z, _fd(-6, 10), Z, th3, fr) != PK_ERR_NONE) { _ebad = _ebad + 1; }
+    if (_near(f64_add(NimFresnel_refl_s(fr), NimFresnel_trans_s(fr)), ONE, T12) == 0) { _ebad = _ebad + 1; }
+    if (_near(f64_add(NimFresnel_refl_p(fr), NimFresnel_trans_p(fr)), ONE, T12) == 0) { _ebad = _ebad + 1; }
+    if (f64_gt(NimFresnel_refl_s(fr), _fd(1, 1000)) == 0) { _ebad = _ebad + 1; }
+}
+assert_eq(_ebad, 0, "eps = -3, mu = -0.6: R + T = 1 for s and p, R > 0");
+# A double-negative medium reflects exactly as the double-positive one with |eps|, |mu|: the
+# admittances are the same, only the phase velocity reverses.
+assert_eq(nim_fresnel(ONE, ONE, f64_from(-3), Z, _fd(-6, 10), Z, TH, fr), PK_ERR_NONE, "DNG");
+var _rsn = NimFresnel_rs_re(fr);
+var _rpn = NimFresnel_rp_re(fr);
+assert_eq(nim_fresnel(ONE, ONE, f64_from(3), Z, _fd(6, 10), Z, TH, fr), PK_ERR_NONE, "DPS twin");
+_assert_near(_rsn, NimFresnel_rs_re(fr), T12, "r_s(DNG) = r_s(|eps|, |mu|)");
+_assert_near(_rpn, NimFresnel_rp_re(fr), T12, "r_p(DNG) = r_p(|eps|, |mu|)");
+# Duality: eps <-> mu in both media swaps s and p.
+assert_eq(nim_fresnel(_fd(2, 1), _fd(3, 2), _fd(-7, 10), _fd(1, 10), _fd(-24, 10), _fd(2, 10), TH, fr), PK_ERR_NONE,
+  "a");
+var _d_rs = NimFresnel_rs_re(fr);
+var _d_rsi = NimFresnel_rs_im(fr);
+var _d_rp = NimFresnel_rp_re(fr);
+var _d_rpi = NimFresnel_rp_im(fr);
+assert_eq(nim_fresnel(_fd(3, 2), _fd(2, 1), _fd(-24, 10), _fd(2, 10), _fd(-7, 10), _fd(1, 10), TH, fr), PK_ERR_NONE,
+  "b");
+_assert_near(NimFresnel_rp_re(fr), _d_rs, T12, "duality: r_p(mu, eps) = r_s(eps, mu), re");
+_assert_near(NimFresnel_rp_im(fr), _d_rsi, T12, "duality: im");
+_assert_near(NimFresnel_rs_re(fr), _d_rp, T12, "duality: r_s(mu, eps) = r_p(eps, mu), re");
+_assert_near(NimFresnel_rs_im(fr), _d_rpi, T12, "duality: im");
+# Normal incidence: r_s = (z2 - z1)/(z2 + z1) from the impedances, and r_p = -r_s.
+assert_eq(nim_fresnel(ONE, ONE, f64_from(-3), Z, _fd(-6, 10), Z, Z, fr), PK_ERR_NONE, "normal");
+var _zz = f64_sqrt(_fd(2, 10));
+_assert_near(NimFresnel_rs_re(fr), f64_div(f64_sub(_zz, ONE), f64_add(_zz, ONE)), T12, "normal: (z2 - z1)/(z2 + z1)");
+_assert_near(NimFresnel_rp_re(fr), f64_neg(NimFresnel_rs_re(fr)), T12, "normal: r_p = -r_s (Chipman)");
+# A single-negative medium reflects everything.
+assert_eq(nim_fresnel(ONE, ONE, f64_from(-3), Z, ONE, Z, TH, fr), PK_ERR_NONE, "single negative");
+_assert_near(NimFresnel_refl_s(fr), ONE, T12, "single negative: R_s = 1");
+_assert_near(NimFresnel_refl_p(fr), ONE, T12, "single negative: R_p = 1");
+_assert_near(NimFresnel_trans_s(fr), Z, T12, "single negative: T_s = 0");
+# From a double-negative medium into vacuum: n1 = -1.5; R + T = 1, and as from +1.5.
+assert_eq(nim_fresnel(_fd(-3, 2), M1, ONE, Z, ONE, Z, _fd(3, 10), fr), PK_ERR_NONE, "from n = -1.5");
+_assert_near(f64_add(NimFresnel_refl_p(fr), NimFresnel_trans_p(fr)), ONE, T12, "from n = -1.5: R_p + T_p = 1");
+var _rfrom = NimFresnel_refl_s(fr);
+assert_eq(nim_fresnel(_fd(3, 2), ONE, ONE, Z, ONE, Z, _fd(3, 10), fr), PK_ERR_NONE, "from n = 1.5");
+_assert_near(_rfrom, NimFresnel_refl_s(fr), T12, "R_s from -1.5 = R_s from 1.5");
+assert_eq(nim_fresnel(ONE, M1, ONE, Z, ONE, Z, TH, fr), PK_ERR_INVALID_PARAMETER, "single-negative medium 1 refused");
+assert_eq(nim_fresnel(ONE, ONE, ONE, f64_neg(T12), ONE, Z, TH, fr), PK_ERR_INVALID_PARAMETER, "gain refused");
+assert_eq(nim_fresnel(ONE, ONE, Z, Z, ONE, Z, TH, fr), PK_ERR_INVALID_PARAMETER, "eps2 = 0 refused");
+assert_eq(nim_fresnel(ONE, ONE, ONE, Z, ONE, Z, F64_PI_2, fr), PK_ERR_INVALID_ANGLE, "grazing refused");
+assert_eq(nim_fresnel(ONE, ONE, ONE, Z, ONE, Z, f64_neg(TH), fr), PK_ERR_INVALID_ANGLE, "negative angle refused");
+assert_eq(nim_fresnel(ONE, ONE, ONE, Z, ONE, Z, TH, 0), PK_ERR_INVALID_PARAMETER, "null out refused");
+# The surface plasmon pole: eps2 = -1, mu2 = 1, TM at kx where q1/1 + q2/(-1) = 0 has no real
+# solution for propagating incidence, but eps2 = -eps1 at normal incidence gives Y1 + Y2 = 0 for p.
+assert_eq(nim_fresnel(ONE, ONE, M1, Z, M1, Z, Z, fr), PK_ERR_NONE, "eps = mu = -1 at normal incidence is not a pole");
+
+# ── The slab ────────
+test_group("nim_slab against a 4x4 boundary-value solve");
+# Unknowns r, B, C, t: 1 + r = B + C, Y1 (1 - r) = Y2 (B - C), B e+ + C e- = t,
+# Y2 (B e+ - C e-) = Y1 t, with e+- = e^(+-i q2 k0d). Complex Gauss-Jordan with partial pivoting.
+var _A = alloc(4 * 5 * 16);
+fn _ci(i, j) { return _A + (i * 5 + j) * 16; }
+fn _cset(i, j, re, im) { store64(_ci(i, j), re); store64(_ci(i, j) + 8, im); return 0; }
+fn _cdivt(a, b, cc, d, o) {
+    var den = f64_add(_sq(cc), _sq(d));
+    store64(o, f64_div(f64_add(f64_mul(a, cc), f64_mul(b, d)), den));
+    store64(o + 8, f64_div(f64_sub(f64_mul(b, cc), f64_mul(a, d)), den));
+    return 0;
+}
+fn _gauss4() {
+    var tmp = alloc(16);
+    for (var col = 0; col < 4; col = col + 1) {
+        var piv = col;
+        for (var i = col + 1; i < 4; i = i + 1) {
+            if (f64_gt(_abs2(load64(_ci(i, col)), load64(_ci(i, col) + 8)),
+                _abs2(load64(_ci(piv, col)), load64(_ci(piv, col) + 8))) == 1) { piv = i; }
+        }
+        for (var j = 0; j < 5; j = j + 1) {
+            var ar = load64(_ci(col, j));
+            var ai = load64(_ci(col, j) + 8);
+            _cset(col, j, load64(_ci(piv, j)), load64(_ci(piv, j) + 8));
+            _cset(piv, j, ar, ai);
+        }
+        for (var i2 = 0; i2 < 4; i2 = i2 + 1) {
+            if (i2 != col) {
+                _cdivt(load64(_ci(i2, col)), load64(_ci(i2, col) + 8), load64(_ci(col, col)), load64(_ci(col, col) + 8),
+                  tmp);
+                var fr2 = load64(tmp);
+                var fi2 = load64(tmp + 8);
+                for (var j2 = col; j2 < 5; j2 = j2 + 1) {
+                    var br = load64(_ci(col, j2));
+                    var bi = load64(_ci(col, j2) + 8);
+                    _cset(i2, j2, f64_sub(load64(_ci(i2, j2)), f64_sub(f64_mul(fr2, br), f64_mul(fi2, bi))),
+                      f64_sub(load64(_ci(i2, j2) + 8), f64_add(f64_mul(fr2, bi), f64_mul(fi2, br))));
+                }
+            }
+        }
+    }
+    return 0;
+}
+# Solves for (t, r) of the slab, independently of nim_slab, into o[0..3]. q's by the same branch
+# rule written out here: Im >= 0, and a real q2 signed so Re(q2/mu) >= 0.
+fn _slab4(er, ei, mr, mi, kx, k0d, pol, o) {
+    var s = alloc(16);
+    var x2 = f64_sub(ONE, _sq(kx));
+    var q1r = f64_from(0);
+    var q1i = f64_from(0);
+    if (f64_ge(x2, Z) == 1) { q1r = f64_sqrt(x2); } else { q1i = f64_sqrt(f64_neg(x2)); }
+    # q2^2 = eps mu - kx^2, its root by the half-angle formula.
+    var wr = f64_sub(f64_sub(f64_mul(er, mr), f64_mul(ei, mi)), _sq(kx));
+    var wi = f64_add(f64_mul(er, mi), f64_mul(ei, mr));
+    var m = ganita_f64_hypot(wr, wi);
+    var q2r = f64_sqrt(f64_mul(F64_HALF, f64_add(m, wr)));
+    var q2i = f64_sqrt(f64_mul(F64_HALF, f64_sub(m, wr)));
+    if (f64_lt(wi, Z) == 1) { q2r = f64_neg(q2r); }
+    if ((q2i & 0x7FFFFFFFFFFFFFFF) == 0) {
+        if (f64_lt(f64_add(f64_mul(q2r, mr), f64_mul(q2i, mi)), Z) == 1) { q2r = f64_neg(q2r); }
+    }
+    var dr = mr;
+    var di = mi;
+    if (pol == 1) { dr = er; di = ei; }
+    _cdivt(q2r, q2i, dr, di, s);
+    var y2r = load64(s);
+    var y2i = load64(s + 8);
+    var mg = f64_exp(f64_neg(f64_mul(q2i, k0d)));
+    var epr = f64_mul(mg, _prk_cos(f64_mul(q2r, k0d)));
+    var epi = f64_mul(mg, _prk_sin(f64_mul(q2r, k0d)));
+    _cdivt(ONE, Z, epr, epi, s);
+    var emr = load64(s);
+    var emi = load64(s + 8);
+    # rows: [r, B, C, t | rhs]
+    _cset(0, 0, M1, Z); _cset(0, 1, ONE, Z); _cset(0, 2, ONE, Z); _cset(0, 3, Z, Z); _cset(0, 4, ONE, Z);
+    _cset(1, 0, q1r, q1i); _cset(1, 1, y2r, y2i); _cset(1, 2, f64_neg(y2r), f64_neg(y2i)); _cset(1, 3, Z, Z);
+    _cset(1, 4, q1r, q1i);
+    _cset(2, 0, Z, Z); _cset(2, 1, epr, epi); _cset(2, 2, emr, emi); _cset(2, 3, M1, Z); _cset(2, 4, Z, Z);
+    _cset(3, 0, Z, Z);
+    _cset(3, 1, f64_sub(f64_mul(y2r, epr), f64_mul(y2i, epi)), f64_add(f64_mul(y2r, epi), f64_mul(y2i, epr)));
+    var c32r = f64_neg(f64_sub(f64_mul(y2r, emr), f64_mul(y2i, emi)));
+    var c32i = f64_neg(f64_add(f64_mul(y2r, emi), f64_mul(y2i, emr)));
+    _cset(3, 2, c32r, c32i);
+    _cset(3, 3, f64_neg(q1r), f64_neg(q1i)); _cset(3, 4, Z, Z);
+    _gauss4();
+    _cdivt(load64(_ci(3, 4)), load64(_ci(3, 4) + 8), load64(_ci(3, 3)), load64(_ci(3, 3) + 8), o);
+    _cdivt(load64(_ci(0, 4)), load64(_ci(0, 4) + 8), load64(_ci(0, 0)), load64(_ci(0, 0) + 8), o + 16);
+    return 0;
+}
+var sl = alloc(32);
+var s4 = alloc(32);
+# eps_re, eps_im, mu_re, mu_im, kx (x100), k0d (x10), pol
+var _cases = alloc(8 * 7 * 8);
+fn _case(i, er, ei, mr, mi, kx, k0d, pol) {
+    var b = _cases + i * 56;
+    store64(b, er); store64(b + 8, ei); store64(b + 16, mr); store64(b + 24, mi);
+    store64(b + 32, kx); store64(b + 40, k0d); store64(b + 48, pol);
+    return 0;
+}
+_case(0, M1, Z, M1, Z, _fd(1, 2), F64_TWO, 0);                              # perfect lens, propagating
+_case(1, M1, _fd(1, 1000), M1, _fd(1, 1000), f64_from(3), F64_TWO, 0);      # lossy lens, evanescent
+_case(2, _fd(9, 4), Z, ONE, Z, _fd(2, 5), f64_from(3), 1);                  # glass, TM
+_case(3, f64_from(-2), _fd(3, 10), ONE, Z, _fd(17, 10), ONE, 1);            # metal film, evanescent TM
+_case(4, _fd(-13, 10), _fd(1, 100), _fd(-8, 10), _fd(2, 100), _fd(3, 10), f64_from(4), 0);   # lossy DNG, TE
+_case(5, _fd(-13, 10), _fd(1, 100), _fd(-8, 10), _fd(2, 100), _fd(3, 10), f64_from(4), 1);   # lossy DNG, TM
+_case(6, f64_from(-3), Z, _fd(-6, 10), Z, _fd(11, 10), _fd(15, 10), 1);     # lossless DNG, propagating inside
+_case(7, f64_from(-3), Z, ONE, Z, _fd(5, 10), _fd(7, 10), 0);               # single negative, tunnelling
+var _sbad = 0;
+for (var _ci2 = 0; _ci2 < 8; _ci2 = _ci2 + 1) {
+    var b = _cases + _ci2 * 56;
+    var rc = nim_slab(load64(b), load64(b + 8), load64(b + 16), load64(b + 24), load64(b + 32), load64(b + 40),
+      load64(b + 48), sl);
+    if (rc != PK_ERR_NONE) { _sbad = _sbad + 1; }
+    _slab4(load64(b), load64(b + 8), load64(b + 16), load64(b + 24), load64(b + 32), load64(b + 40), load64(b + 48),
+      s4);
+    for (var _j = 0; _j < 4; _j = _j + 1) {
+        var want = load64(s4 + _j * 8);
+        if (_near(load64(sl + _j * 8), want, f64_mul(_fd(1, 1000000000), f64_add(ONE, f64_abs(want)))) == 0) {
+            _sbad = _sbad + 1;
+        }
+    }
+}
+assert_eq(_sbad, 0, "eight slabs (lens, lossy lens, glass, metal, lossy DNG s and p, DNG, SNG): t and r");
+
+test_group("nim_slab against multilayer_rta (mu = 1)");
+# multilayer_rta's layer is (n, k, d) with lambda = 2 pi, so k0 d = d; vacuum both sides.
+var _ml = alloc(24);
+var _mo = alloc(sizeof(AbsorbingFilmResult));
+var _mbad2 = 0;
+for (var _m2 = 0; _m2 < 3; _m2 = _m2 + 1) {
+    var nn2 = load64(_fm + _m2 * 16);
+    var kk2 = load64(_fm + _m2 * 16 + 8);
+    var e2r2 = f64_mul(f64_sub(nn2, kk2), f64_add(nn2, kk2));
+    var e2i2 = f64_mul(f64_mul(F64_TWO, nn2), kk2);
+    store64(_ml, nn2);
+    store64(_ml + 8, kk2);
+    store64(_ml + 16, _fd(13, 10));
+    for (var _d4 = 0; _d4 <= 7; _d4 = _d4 + 1) {
+        var th4 = f64_mul(_fd(_d4 * 10, 180), F64_PI);
+        var kx4 = _prk_sin(th4);
+        if (multilayer_rta(F64_TAU, th4, ONE, ONE, Z, _ml, 1, _mo) != PK_ERR_NONE) { _mbad2 = _mbad2 + 1; }
+        if (nim_slab(e2r2, e2i2, ONE, Z, kx4, _fd(13, 10), NIM_TE, sl) != PK_ERR_NONE) { _mbad2 = _mbad2 + 1; }
+        if (_near(_abs2(load64(sl), load64(sl + 8)), AbsorbingFilmResult_t_s(_mo), T10) == 0) { _mbad2 = _mbad2 + 1; }
+        var rs4 = _abs2(load64(sl + 16), load64(sl + 24));
+        if (_near(rs4, AbsorbingFilmResult_r_s(_mo), T10) == 0) { _mbad2 = _mbad2 + 1; }
+        if (nim_slab(e2r2, e2i2, ONE, Z, kx4, _fd(13, 10), NIM_TM, sl) != PK_ERR_NONE) { _mbad2 = _mbad2 + 1; }
+        if (_near(_abs2(load64(sl), load64(sl + 8)), AbsorbingFilmResult_t_p(_mo), T10) == 0) { _mbad2 = _mbad2 + 1; }
+        var rp4 = _abs2(load64(sl + 16), load64(sl + 24));
+        if (_near(rp4, AbsorbingFilmResult_r_p(_mo), T10) == 0) { _mbad2 = _mbad2 + 1; }
+    }
+}
+assert_eq(_mbad2, 0, "glass, metal, absorber slabs at 0..70 deg: |t|^2, |r|^2 = multilayer_rta's T, R");
+
+test_group("nim_slab at q2 = 0");
+# eps mu = kx^2: the slab at its own grazing. The limit must join its neighbours, kx -+ 1e-7.
+assert_eq(nim_slab(_fd(1, 4), Z, ONE, Z, _fd(1, 2), _fd(15, 10), NIM_TE, sl), PK_ERR_NONE, "q2 = 0: success");
+var _q0 = alloc(32);
+var _q1 = alloc(32);
+var _qbad = 0;
+for (var _qi = 0; _qi < 4; _qi = _qi + 1) { store64(_q0 + _qi * 8, load64(sl + _qi * 8)); }
+var _rq1 = nim_slab(_fd(1, 4), Z, ONE, Z, f64_sub(_fd(1, 2), _fd(1, 10000000)), _fd(15, 10), NIM_TE, _q1);
+for (var _qj = 0; _qj < 4; _qj = _qj + 1) {
+    if (_near(load64(_q0 + _qj * 8), load64(_q1 + _qj * 8), _fd(1, 100000)) == 0) { _qbad = _qbad + 1; }
+}
+_rq1 = nim_slab(_fd(1, 4), Z, ONE, Z, f64_add(_fd(1, 2), _fd(1, 10000000)), _fd(15, 10), NIM_TE, _q1);
+for (var _qk = 0; _qk < 4; _qk = _qk + 1) {
+    if (_near(load64(_q0 + _qk * 8), load64(_q1 + _qk * 8), _fd(1, 100000)) == 0) { _qbad = _qbad + 1; }
+}
+assert_eq(_qbad, 0, "q2 = 0: t and r join both neighbours");
+_assert_near(f64_add(_abs2(load64(_q0), load64(_q0 + 8)), _abs2(load64(_q0 + 16), load64(_q0 + 24))), ONE, T12,
+  "q2 = 0, lossless: |r|^2 + |t|^2 = 1");
+assert_eq(nim_slab(_fd(1, 4), Z, ONE, Z, _fd(1, 2), _fd(15, 10), NIM_TM, sl), PK_ERR_NONE, "q2 = 0, TM: success");
+_assert_near(f64_add(_abs2(load64(sl), load64(sl + 8)), _abs2(load64(sl + 16), load64(sl + 24))), ONE, T12,
+  "q2 = 0, TM: |r|^2 + |t|^2 = 1");
+
+test_group("nim_slab energy and refusals");
+assert_eq(nim_slab(f64_from(-3), Z, _fd(-6, 10), Z, _fd(4, 10), f64_from(5), NIM_TE, sl), PK_ERR_NONE, "lossless DNG");
+_assert_near(f64_add(_abs2(load64(sl), load64(sl + 8)), _abs2(load64(sl + 16), load64(sl + 24))), ONE, T12,
+  "lossless DNG slab: |r|^2 + |t|^2 = 1");
+assert_eq(nim_slab(ONE, f64_neg(T12), ONE, Z, Z, ONE, NIM_TE, sl), PK_ERR_INVALID_PARAMETER, "gain refused");
+assert_eq(nim_slab(ONE, Z, ONE, Z, Z, f64_neg(ONE), NIM_TE, sl), PK_ERR_INVALID_FOCAL, "negative thickness refused");
+assert_eq(nim_slab(ONE, Z, ONE, Z, Z, ONE, 2, sl), PK_ERR_INVALID_PARAMETER, "pol 2 refused");
+assert_eq(nim_slab(ONE, Z, Z, Z, Z, ONE, NIM_TE, sl), PK_ERR_INVALID_PARAMETER, "mu = 0 refused for TE");
+assert_eq(nim_slab(Z, Z, ONE, Z, Z, ONE, NIM_TM, sl), PK_ERR_INVALID_PARAMETER, "eps = 0 refused for TM");
+assert_eq(nim_slab(ONE, Z, ONE, Z, INF, ONE, NIM_TE, sl), PK_ERR_INVALID_PARAMETER, "kx = inf refused");
+assert_eq(nim_slab(ONE, Z, ONE, Z, Z, ONE, NIM_TE, 0), PK_ERR_INVALID_PARAMETER, "null out refused");
+
+# ── The Veselago-Pendry lens ────────
+test_group("pendry_lens_transfer");
+# Lossless eps = mu = -1: T = 1 for every kx, propagating and evanescent, both polarizations.
+var _pbad = 0;
+for (var _k = 0; _k <= 30; _k = _k + 1) {
+    var kxp = _fd(_k, 4);           # 0 .. 7.5 k0
+    for (var _p = 0; _p < 2; _p = _p + 1) {
+        if (pendry_lens_transfer(M1, Z, M1, Z, kxp, F64_TWO, _p, c) != PK_ERR_NONE) { _pbad = _pbad + 1; }
+        if (_near(load64(c), ONE, T10) == 0) { _pbad = _pbad + 1; }
+        if (_near(load64(c + 8), Z, T10) == 0) { _pbad = _pbad + 1; }
+    }
+}
+assert_eq(_pbad, 0, "eps = mu = -1: T = 1 at kx = 0 .. 7.5 k0, TE and TM");
+# And the slab alone amplifies an evanescent wave: |t| = e^(kappa d).
+assert_eq(nim_slab(M1, Z, M1, Z, _fd(5, 2), F64_TWO, NIM_TM, sl), PK_ERR_NONE, "evanescent");
+_assert_rel(load64(sl), f64_exp(f64_mul(f64_sqrt(_fd(21, 4)), F64_TWO)), T12, "slab: t = e^(kappa k0 d) at kx = 2.5");
+# Loss: eps = mu = -1 + i delta; Smith et al.'s k_max = ln(2/delta)/d is the half-transfer point, in
+# the limit k_max >> k0. A thin lens, k0 d = 1/2 (k_max = 15.2 k0): |T(k_max)| = 0.506 (Python, outside).
+var DL = _fd(1, 1000);
+var KD = _fd(1, 2);
+var KMAX = pendry_resolution_limit(DL, KD);
+_assert_rel(KMAX, f64_div(f64_ln(f64_from(2000)), KD), T12, "k_max = ln(2/delta)/d");
+fn _tmag(kx) {
+    var o = alloc(16);
+    var rc = pendry_lens_transfer(f64_neg(F64_ONE), _fd(1, 1000), f64_neg(F64_ONE), _fd(1, 1000), kx, _fd(1, 2), 1, o);
+    return ganita_f64_hypot(load64(o), load64(o + 8));
+}
+assert(f64_gt(_tmag(f64_mul(KMAX, _fd(1, 2))), _fd(99, 100)) == 1, "lossy: |T| > 0.99 at k_max/2");
+var _tk = _tmag(KMAX);
+assert((f64_gt(_tk, _fd(49, 100)) & f64_lt(_tk, _fd(52, 100))) == 1, "lossy: |T| = 0.506 at k_max");
+assert(f64_lt(_tmag(f64_mul(KMAX, _fd(3, 2))), _fd(1, 100)) == 1, "lossy: |T| < 0.01 at 1.5 k_max");
+# Ten times the loss gives up ln(10)/d of bandwidth.
+var KMAX2 = pendry_resolution_limit(_fd(1, 100), KD);
+_assert_rel(f64_sub(KMAX, KMAX2), f64_div(f64_ln(f64_from(10)), KD), T12, "10x loss: k_max falls by ln(10)/d");
+assert(_is_nan(pendry_resolution_limit(Z, KD)) == 1, "delta = 0 refused");
+assert(_is_nan(pendry_resolution_limit(F64_TWO, KD)) == 1, "delta = 2 refused");
+assert(_is_nan(pendry_resolution_limit(DL, Z)) == 1, "d = 0 refused");
+assert_eq(pendry_lens_transfer(M1, Z, M1, Z, ONE, ONE, NIM_TE, 0), PK_ERR_INVALID_PARAMETER, "null out refused");
+
+test_group("pendry_lens_transfer at non-dyadic kx, to kappa k0 d = 372");
+# 2.15.2's review: q1 and q2 round differently at most kx that are not dyadic, and the first cut's
+# Y1 + Y2 was ulps instead of 0 there: T = -8.6e-8 at kx = 22.63, k0d = 2, as success. The sweep
+# above sampled only kx = k/4, where both are exact.
+var _nd = 0;
+for (var _q = 0; _q < 400; _q = _q + 1) {
+    var kxq = f64_add(ONE, f64_mul(f64_from(_q), _fd(4637, 10000)));      # 1 .. 186, non-dyadic
+    if (pendry_lens_transfer(M1, Z, M1, Z, kxq, F64_TWO, _q % 2, c) != PK_ERR_NONE) { _nd = _nd + 1; }
+    if ((_near(load64(c), ONE, T10) & _near(load64(c + 8), Z, T10)) == 0) { _nd = _nd + 1; }
+}
+assert_eq(_nd, 0, "eps = mu = -1: T = 1 at 400 non-dyadic kx from 1 to 186 k0, kappa k0 d to 370");
+assert_eq(pendry_lens_transfer(M1, Z, M1, Z, _fd(2263, 100), F64_TWO, NIM_TE, c), PK_ERR_NONE, "kx = 22.63");
+_assert_near(load64(c), ONE, T12, "kx = 22.63, k0d = 2: T = 1 (was -8.6e-8)");
+assert_eq(pendry_lens_transfer(M1, Z, M1, Z, _fd(72, 10), f64_from(5), NIM_TM, c), PK_ERR_NONE, "kx = 7.2");
+_assert_near(load64(c), ONE, T12, "kx = 7.2, k0d = 5: T = 1 (was 1.037)");
+assert_eq(pendry_lens_transfer(M1, Z, M1, Z, _fd(1862, 10), F64_TWO, NIM_TE, c), PK_ERR_NONE, "kx = 186.2");
+_assert_near(load64(c), ONE, T12, "kx = 186.2, k0d = 2: T = 1 (was 0.705), where e^2 is subnormal");
+_assert_near(load64(c + 8), Z, T12, "kx = 186.2: Im T = 0");
+assert_eq(pendry_lens_transfer(M1, Z, M1, Z, f64_from(400), F64_TWO, NIM_TE, c), PK_ERR_NONE, "kx = 400, t past 1e308");
+_assert_near(load64(c), ONE, T12, "kx = 400: T = 1 though t itself overflows");
+assert_eq(nim_slab(M1, Z, M1, Z, f64_from(400), F64_TWO, NIM_TE, sl), PK_ERR_DIVISION_BY_ZERO,
+  "kx = 400: t overflows, refused");
+# The lossy lens, against the plain Airy form at 80 digits (outside this code).
+var _d9 = _fd(1, 1000000000);
+assert_eq(pendry_lens_transfer(M1, _d9, M1, _d9, _fd(1072, 100), F64_TWO, NIM_TM, c), PK_ERR_NONE, "delta = 1e-9");
+_assert_rel(load64(c), 0x3FE0FA339A23FBB0, T12, "delta = 1e-9, kx = 10.72: Re T");
+_assert_rel(load64(c + 8), 0xBDF065E0B9ECE89B, _fd(1, 1000000),
+  "delta = 1e-9: Im T, sign and value (the first cut had +2.6e-10)");
+var _d12 = _fd(1, 1000000000000);
+assert_eq(pendry_lens_transfer(M1, _d12, M1, _d12, _fd(1373, 100), F64_TWO, NIM_TM, c), PK_ERR_NONE, "delta = 1e-12");
+_assert_rel(load64(c), 0x3FEBB3E815E32398, T12, "delta = 1e-12, kx = 13.73: Re T");
+_assert_rel(load64(c + 8), 0xBD195EDEDCD76031, _fd(1, 10000), "delta = 1e-12: Im T (the first cut had +2.1e-13)");
+var _d3 = _fd(1, 1000);
+assert_eq(pendry_lens_transfer(M1, _d3, M1, _d3, _fd(33, 10), F64_TWO, NIM_TE, c), PK_ERR_NONE, "delta = 1e-3");
+_assert_rel(load64(c), 0x3FED690C9F008F61, T12, "delta = 1e-3, kx = 3.3: Re T");
+_assert_rel(load64(c + 8), 0x3F3C378A65BDE51E, _fd(1, 1000000000), "delta = 1e-3: Im T");
+var _rcd = nim_slab(_fd(-13, 10), _fd(1, 100), _fd(-8, 10), _fd(2, 100), _fd(27, 10), _fd(15, 10), NIM_TM, sl);
+assert_eq(_rcd, PK_ERR_NONE,
+  "lossy DNG, evanescent");
+_assert_rel(load64(sl), 0xBFF5D249317A04F0, T12, "lossy DNG, evanescent kx = 2.7: Re t");
+_assert_rel(load64(sl + 8), 0xBFB8A7FBB80B4B69, T10, "lossy DNG: Im t");
+
+test_group("nim_slab near eps = 0 and at q2 = 0 for TM and mu != 1");
+# eps -> 0 at normal incidence, TE: the limit is t = 1/(1 - i/2) = 0.8 + 0.4i, r = 0.2 - 0.4i.
+var _ez = alloc(32);
+store64(_ez, Z);
+store64(_ez + 8, _fd(1, 1000000000000000));          # 1e-15
+store64(_ez + 16, f64_div(_fd(1, 1000000000000000), f64_from(1000000000000000)));   # 1e-30
+var _ezbad = 0;
+for (var _zi = 0; _zi < 3; _zi = _zi + 1) {
+    if (nim_slab(load64(_ez + _zi * 8), Z, ONE, Z, Z, ONE, NIM_TE, sl) != PK_ERR_NONE) { _ezbad = _ezbad + 1; }
+    if (_near(load64(sl), _fd(8, 10), _fd(1, 10000000)) == 0) { _ezbad = _ezbad + 1; }
+    if (_near(load64(sl + 8), _fd(4, 10), _fd(1, 10000000)) == 0) { _ezbad = _ezbad + 1; }
+    if (_near(load64(sl + 16), _fd(2, 10), _fd(1, 10000000)) == 0) { _ezbad = _ezbad + 1; }
+    if (_near(load64(sl + 24), _fd(-4, 10), _fd(1, 10000000)) == 0) { _ezbad = _ezbad + 1; }
+}
+assert_eq(_ezbad, 0, "eps = 0, 1e-15, 1e-30: t = 0.8 + 0.4i, r = 0.2 - 0.4i (the first cut gave 2i at 1e-36)");
+# q2 = 0 for TM (eps = 1/4, mu = 1) and for TE with mu != 1 (eps = 4, mu = 1/16), against neighbours.
+fn _q2_joins(er, mr, pol) {
+    var a0 = alloc(32);
+    var a1 = alloc(32);
+    var bad = 0;
+    var kn = f64_add(_fd(1, 2), _fd(1, 10000000));
+    if (nim_slab(er, 0, mr, 0, _fd(1, 2), _fd(15, 10), pol, a0) != PK_ERR_NONE) { bad = bad + 1; }
+    if (nim_slab(er, 0, mr, 0, kn, _fd(15, 10), pol, a1) != PK_ERR_NONE) { bad = bad + 1; }
+    for (var k = 0; k < 4; k = k + 1) {
+        if (_near(load64(a0 + k * 8), load64(a1 + k * 8), _fd(1, 100000)) == 0) { bad = bad + 1; }
+    }
+    return bad;
+}
+assert_eq(_q2_joins(_fd(1, 4), ONE, NIM_TM), 0, "q2 = 0, TM, eps = 1/4: joins its neighbour");
+assert_eq(_q2_joins(f64_from(4), _fd(1, 16), NIM_TE), 0, "q2 = 0, TE, mu = 1/16: joins its neighbour");
+
+test_group("veselago_image_distance against traced rays");
+
+# Trace rays from a point a in front of a slab of index n with nim_snell alone, and find where
+# each crosses the axis behind it.
+fn _trace_cross(n, d, a, th) {
+    var er = 0;
+    var t1 = nim_snell(F64_ONE, n, th, &er);
+    var y = f64_mul(a, f64_div(_prk_sin(th), _prk_cos(th)));
+    y = f64_add(y, f64_mul(d, f64_div(_prk_sin(t1), _prk_cos(t1))));
+    var t2 = nim_snell(n, F64_ONE, t1, &er);
+    # y + x tan(t2) = 0
+    return f64_neg(f64_div(y, f64_div(_prk_sin(t2), _prk_cos(t2))));
+}
+var SD = f64_from(3);
+var SA = _fd(12, 10);
+var _vbad = 0;
+for (var _v = 1; _v <= 8; _v = _v + 1) {
+    var thv = f64_mul(_fd(_v * 10, 180), F64_PI);
+    if (_near(_trace_cross(M1, SD, SA, thv), veselago_image_distance(SD, SA, M1), T12) == 0) { _vbad = _vbad + 1; }
+}
+assert_eq(_vbad, 0, "n = -1: every ray from 10 to 80 deg meets at d - a");
+_assert_rel(veselago_image_distance(SD, SA, M1), _fd(18, 10), T12, "n = -1: d - a = 1.8");
+# n = -2: paraxial rays meet at d/2 - a; wide ones do not (the focus is aberrated).
+var _vi2 = veselago_image_distance(SD, _fd(3, 10), f64_from(-2));
+_assert_rel(_trace_cross(f64_from(-2), SD, _fd(3, 10), _fd(1, 10000)), _vi2,
+  _fd(1, 1000000), "n = -2: a paraxial ray meets at d/|n| - a");
+assert(f64_gt(f64_abs(f64_sub(_trace_cross(f64_from(-2), SD, _fd(3, 10), _fd(6, 10)),
+        veselago_image_distance(SD, _fd(3, 10), f64_from(-2)))), _fd(1, 100)) == 1, "n = -2: a wide ray misses it");
+assert_eq(veselago_internal_focus(SA, M1), SA, "n = -1: the internal focus at depth a");
+assert_eq(veselago_internal_focus(SA, f64_from(-2)), _fd(24, 10), "n = -2: at a |n|");
+assert(f64_lt(veselago_image_distance(SD, f64_from(4), M1), Z) == 1, "a > d: a virtual image");
+assert(_is_nan(veselago_image_distance(SD, SA, ONE)) == 1, "n > 0 refused");
+assert(_is_nan(veselago_image_distance(Z, SA, M1)) == 1, "d = 0 refused");
+assert(_is_nan(veselago_image_distance(SD, f64_neg(SA), M1)) == 1, "a < 0 refused");
+assert(_is_nan(veselago_internal_focus(SA, Z)) == 1, "n = 0 refused");
+
+test_group("2.15.2 review: refusals, -0, ranges, and medium 1");
+assert_eq(nim_fresnel(ONE, ONE, ONE, Z, ONE, f64_neg(T12), TH, fr), PK_ERR_INVALID_PARAMETER,
+  "magnetic gain refused (fresnel)");
+assert_eq(nim_slab(ONE, Z, ONE, f64_neg(T12), Z, ONE, NIM_TE, sl), PK_ERR_INVALID_PARAMETER,
+  "magnetic gain refused (slab)");
+assert_eq(nim_lorentz(ONE, Z, ONE, ONE, f64_neg(ONE), c), PK_ERR_INVALID_PARAMETER, "Lorentz gamma < 0 refused");
+assert_eq(nim_srr_permeability(ONE, F, ONE, f64_neg(ONE), c), PK_ERR_INVALID_PARAMETER, "SRR gamma < 0 refused");
+assert_eq(nim_srr_permeability(f64_neg(ONE), F, ONE, ONE, c), PK_ERR_INVALID_PARAMETER, "SRR w < 0 refused");
+# -0 where +0 is owed.
+assert_eq(nim_fresnel(ONE, ONE, _fd(225, 100), Z, ONE, Z, _fd(3, 10), fr), PK_ERR_NONE, "into glass at 0.3 rad");
+assert_eq(NimFresnel_rp_im(fr), Z, "lossless r_p: Im is +0, as fresnel_amplitudes");
+assert_eq(nim_fresnel(_fd(225, 100), ONE, ONE, Z, ONE, Z, _fd(3, 10), fr), PK_ERR_NONE, "glass to vacuum at 0.3 rad");
+assert_eq(NimFresnel_rs_im(fr), Z, "glass to vacuum: Im r_s is +0");
+assert_eq(nim_snell(ONE, M1, Z, &e), Z, "nim_snell(1, -1, 0) = +0");
+# Ranges: no square of a frequency, no product eps mu, under- or overflows.
+var _tiny = 0x1316100725988694;    # 1e-216
+assert_eq(nim_drude(_tiny, ONE, _tiny, Z, c), PK_ERR_NONE, "Drude at w = wp = 1e-216");
+_assert_near(load64(c), Z, T12, "Drude at w = wp = 1e-216: eps = 0, not NaN");
+assert_eq(nim_srr_permeability(0x5A17A2ECC414A03F, F, ONE, _fd(1, 10), c), PK_ERR_NONE, "SRR at w = 1e126");
+_assert_near(load64(c), _fd(6, 10), T12, "SRR at w = 1e126: 1 - F, not 1");
+assert_eq(nim_lorentz(0x6CC734E940C6F9C6, _fd(3, 2), F64_TWO, ONE, _fd(1, 10), c), PK_ERR_NONE, "Lorentz at w = 1e216");
+_assert_near(load64(c), _fd(3, 2), T12, "Lorentz at w = 1e216: the background, not NaN");
+var _mic = 0x16687E92154EF7AC;      # 1e-200
+_assert_rel(nim_index_real(_mic, _mic), _mic, T12, "nim_index_real(1e-200, 1e-200) = 1e-200, not 0");
+var _hug = 0x67CC0E1EF1A724EB;      # 1e192
+assert_eq(nim_fresnel(ONE, ONE, _hug, Z, _hug, Z, TH, fr), PK_ERR_INVALID_PARAMETER,
+  "eps mu past 1e308 refused, not NaN");
+# Medium 1 not vacuum: from glass (n1 = 1.5) into the three test media, through the critical angle,
+# against fresnel_amplitudes. Swapping medium 1's two admittances would survive every vacuum case.
+var _gbad = 0;
+for (var _gm = 0; _gm < 3; _gm = _gm + 1) {
+    var gn = load64(_fm + _gm * 16);
+    var gk = load64(_fm + _gm * 16 + 8);
+    var gr = f64_mul(f64_sub(gn, gk), f64_add(gn, gk));
+    var gi = f64_mul(f64_mul(F64_TWO, gn), gk);
+    for (var _gd = 0; _gd <= 8; _gd = _gd + 1) {
+        var gth = f64_mul(_fd(_gd * 10, 180), F64_PI);
+        if (nim_fresnel(_fd(225, 100), ONE, gr, gi, ONE, Z, gth, fr) != PK_ERR_NONE) { _gbad = _gbad + 1; }
+        if (fresnel_amplitudes(_fd(15, 10), gn, gk, _prk_cos(gth), fa) != PK_ERR_NONE) { _gbad = _gbad + 1; }
+        var gt = _fd(1, 100000000000);
+        if (_near(NimFresnel_rs_re(fr), FresnelAmplitudes_rs_re(fa), gt) == 0) { _gbad = _gbad + 1; }
+        if (_near(NimFresnel_rs_im(fr), FresnelAmplitudes_rs_im(fa), gt) == 0) { _gbad = _gbad + 1; }
+        if (_near(NimFresnel_rp_re(fr), FresnelAmplitudes_rp_re(fa), gt) == 0) { _gbad = _gbad + 1; }
+        if (_near(NimFresnel_rp_im(fr), FresnelAmplitudes_rp_im(fa), gt) == 0) { _gbad = _gbad + 1; }
+        if (_near(NimFresnel_tp_re(fr), FresnelAmplitudes_tp_re(fa), gt) == 0) { _gbad = _gbad + 1; }
+        if (_near(NimFresnel_tp_im(fr), FresnelAmplitudes_tp_im(fa), gt) == 0) { _gbad = _gbad + 1; }
+    }
+}
+assert_eq(_gbad, 0, "from n1 = 1.5, 0..80 deg (through TIR into vacuum): r_s, r_p, t_p as fresnel_amplitudes");
+# The tangential E field is continuous for p: cos(theta1)(1 - r_p) = t_p cos(theta2), cos(theta2) =
+# q2/n2, into and out of a double-negative medium (Chipman's sign; t_p is pinned nowhere else for one).
+fn _tang(e1, m1, e2, m2, th) {
+    var o2 = alloc(sizeof(NimFresnel));
+    if (nim_fresnel(e1, m1, e2, 0, m2, 0, th, o2) != PK_ERR_NONE) { return f64_from(1); }
+    var n1 = nim_index_real(e1, m1);
+    var n2 = nim_index_real(e2, m2);
+    var s2 = f64_div(f64_mul(n1, _prk_sin(th)), n2);
+    var c2 = f64_sqrt(f64_sub(F64_ONE, f64_mul(s2, s2)));
+    return f64_sub(f64_mul(_prk_cos(th), f64_sub(F64_ONE, NimFresnel_rp_re(o2))), f64_mul(NimFresnel_tp_re(o2), c2));
+}
+_assert_near(_tang(ONE, ONE, f64_from(-3), _fd(-6, 10), _fd(5, 10)), Z, T12, "into a DNG: tangential E continuous (p)");
+_assert_near(_tang(_fd(-9, 4), M1, ONE, ONE, _fd(3, 10)), Z, T12, "out of a DNG: tangential E continuous (p)");
+var _tdd = _tang(f64_from(-2), _fd(-1, 2), f64_from(-3), _fd(-6, 10), _fd(4, 10));
+_assert_near(_tdd, Z, T12, "DNG to DNG: tangential E (p)");
+
+var r = assert_summary();

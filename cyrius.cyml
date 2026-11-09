@@ -18,7 +18,10 @@ output = "build/prakash"
 # The bundler strips `include` lines; every module here is self-contained and
 # resolves stdlib from the consumer's `[deps] stdlib` list. `ai.cyr` is
 # deliberately NOT bundled here (it pulls sandhi/TLS) — it ships as an opt-in
-# module, mirroring the old `ai` cargo feature.
+# module, mirroring the old `ai` cargo feature. Nor is `wave_pattern_fft.cyr`, the
+# four entry points that call hisab's num_fft: it ships in `[lib.fft]` (2.15.2), so
+# this bundle references nothing it does not ship and compiles warning-free without
+# hisab.
 #
 # The module list below IS the bundle's concatenation order, and it is
 # load-bearing: no file in src/ contains an `include`, so every module resolves at
@@ -44,6 +47,7 @@ modules = [
     "src/spectral_cie.cyr",
     "src/spectral_photometry.cyr",
     "src/spectral_fluor.cyr",
+    "src/spectral_cie2006.cyr",
     "src/wave_core.cyr",
     "src/wave_polarization.cyr",
     "src/wave_coherence.cyr",
@@ -55,6 +59,56 @@ modules = [
     "src/wave_pattern.cyr",
     "src/wave_beam.cyr",
     "src/wave_focus.cyr",
+    "src/wave_nonlinear.cyr",
+    "src/wave_nim.cyr",
+    "src/pbr_core.cyr",
+    "src/pbr_advanced.cyr",
+    "src/lens.cyr",
+    "src/lens_aberration.cyr",
+    "src/atmosphere.cyr",
+    "src/bridge.cyr",
+    "src/serialize.cyr",
+]
+
+# `[lib.fft]` — the opt-in profile that ADDS the 2D-FFT surface (2.15.2;
+# `cyrius distlib fft` -> dist/prakash-fft.cyr): the core list plus
+# `src/wave_pattern_fft.cyr` (diffraction_pattern_2d, diffraction_pattern_circular,
+# psf_from_wavefront, psf_diffraction_limited), the only module that calls hisab.
+# A consumer of this bundle declares `[deps.hisab]` itself: prakash's own hisab dep
+# is `scope = "test"` (below) and never reaches a consumer's resolve.
+# Like ai, it is a whole bundle, not an add-on: an add-on of the one module fails
+# distlib's compile-verify, which needs error.cyr's PK_ERR_* in the same unit.
+[lib.fft]
+modules = [
+    "src/error.cyr",
+    "src/ray_core.cyr",
+    "src/ray_fresnel.cyr",
+    "src/ray_trace.cyr",
+    "src/ray_prt.cyr",
+    "src/ray_simulate.cyr",
+    "src/ray_system.cyr",
+    "src/ray_dispersion.cyr",
+    "src/ray_fiber.cyr",
+    "src/ray_grin.cyr",
+    "src/spectral_core.cyr",
+    "src/spectral_cie.cyr",
+    "src/spectral_photometry.cyr",
+    "src/spectral_fluor.cyr",
+    "src/spectral_cie2006.cyr",
+    "src/wave_core.cyr",
+    "src/wave_polarization.cyr",
+    "src/wave_coherence.cyr",
+    "src/wave_airy.cyr",
+    "src/wave_fabry_perot.cyr",
+    "src/wave_diffraction.cyr",
+    "src/wave_doe.cyr",
+    "src/wave_zernike.cyr",
+    "src/wave_pattern.cyr",
+    "src/wave_pattern_fft.cyr",
+    "src/wave_beam.cyr",
+    "src/wave_focus.cyr",
+    "src/wave_nonlinear.cyr",
+    "src/wave_nim.cyr",
     "src/pbr_core.cyr",
     "src/pbr_advanced.cyr",
     "src/lens.cyr",
@@ -67,7 +121,9 @@ modules = [
 # `[lib.ai]` — the opt-in profile that ADDS the daimon/hoosh AI client
 # (`cyrius distlib ai` -> dist/prakash-ai.cyr). Same optics core as [lib] PLUS
 # `src/ai.cyr`, which pulls the sandhi HTTP/TLS stack. Consumers pick ONE bundle:
-# dist/prakash.cyr (math-only, no TLS) or dist/prakash-ai.cyr (with the AI client).
+# dist/prakash.cyr (math-only, no TLS), dist/prakash-fft.cyr (+ the hisab FFT) or
+# dist/prakash-ai.cyr (+ the AI client). Through 2.15.1 the ai bundle carried the
+# FFT surface too; like the core, it no longer does (2.15.2).
 [lib.ai]
 modules = [
     "src/error.cyr",
@@ -84,6 +140,7 @@ modules = [
     "src/spectral_cie.cyr",
     "src/spectral_photometry.cyr",
     "src/spectral_fluor.cyr",
+    "src/spectral_cie2006.cyr",
     "src/wave_core.cyr",
     "src/wave_polarization.cyr",
     "src/wave_coherence.cyr",
@@ -95,6 +152,8 @@ modules = [
     "src/wave_pattern.cyr",
     "src/wave_beam.cyr",
     "src/wave_focus.cyr",
+    "src/wave_nonlinear.cyr",
+    "src/wave_nim.cyr",
     "src/pbr_core.cyr",
     "src/pbr_advanced.cyr",
     "src/lens.cyr",
@@ -137,10 +196,26 @@ stdlib = [
     "sakshi",
 ]
 
-# hisab (higher mathematics) — FFT (num_fft) for wave_pattern.
+# hisab (higher mathematics) — FFT (num_fft) for wave_pattern_fft.
 # prakash's library surface is exactly that one entry point (the test suite
-# also exercises num_ifft); the rest of hisab's modules ride along in the bundle
-# unused. 2.6.8 was the collision-hardening patch (FLOAT_RENDER_BUF stack-array
+# also exercises num_ifft and the hvec3_* layout contract); the rest of hisab's
+# modules ride along unused.
+#
+# ⭐ 2.15.2: `scope = "test"`. hisab is a dependency of prakash's TEST SUITE and of
+# the fft bundle's consumers, not of prakash: no bundled module but
+# wave_pattern_fft.cyr calls it, and that ships only in dist/prakash-fft.cyr, whose
+# consumers declare [deps.hisab] themselves. As a production dep it reached every
+# consumer's resolve (cyrius walks a dependency's deps, but never its test-scope
+# ones): each vendored hisab's 3.6 MB, which nothing included, and hisab's own
+# [deps.sakshi] package, which the resolver refuses over the sakshi stdlib leaf
+# with a warning on every resolve. Test scope also keeps hisab out of distlib's
+# compile-verify, so the generated dist/*.deps sidecars and `# Requires` blocks are
+# now verified the way a consumer links, without hisab.
+# ⚠ prakash's OWN resolve still prints the sakshi warning: the test pass resolves
+# hisab and its sakshi package, and the sandhi leaf requires the sakshi leaf. The
+# two copies are byte-identical at this pin (sha256 8a819554…, sakshi 2.5.10), and
+# the stdlib snapshot wins. Only hisab can retire it, by taking sakshi as a stdlib
+# leaf instead of a package. 2.6.8 was the collision-hardening patch (FLOAT_RENDER_BUF stack-array
 # -> alloc; ERR_* -> HSB_ERR_) that let hisab co-compile with the sandhi/TLS
 # stack pulled by [lib.ai]; both properties still hold in 3.4.1, which pins
 # cyrius 6.7.18 itself and sakshi 2.5.10 / ganita 1.2.15 to match its stdlib.
@@ -166,3 +241,4 @@ stdlib = [
 git = "https://github.com/MacCracken/hisab.git"
 tag = "3.4.1"
 modules = ["dist/hisab.cyr"]
+scope = "test"

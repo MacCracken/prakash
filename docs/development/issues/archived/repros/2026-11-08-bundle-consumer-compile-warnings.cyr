@@ -1,0 +1,22 @@
+# Repro for docs/development/issues/archived/2026-11-08-bundle-consumer-compile-warnings.md (resolved in 2.15.2).
+#
+# A minimal consumer of the prakash bundle: one colour lookup. Build it from the prakash repo root
+# and count the diagnostics the bundle itself emits:
+#
+#   cyrius build docs/development/issues/archived/repros/2026-11-08-bundle-consumer-compile-warnings.cyr /tmp/pk_consumer \
+#     2>&1 | grep -c "comparison mixes f64 and integer operands"
+#
+# 2 on prakash 2.15.1 (cyrius 6.7.18): dist/prakash.cyr:9213 and :9214, src/spectral_cie.cyr:3224 and :3225.
+# 0 from 2.15.2. The program itself exits 0 (656.3 nm has a colour).
+include "dist/prakash.cyr"
+
+fn main(): i64 {
+    alloc_init();
+    var err = 0;
+    var c = wavelength_to_rgb(656.3, &err);
+    if (c == 0) { return 1; }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

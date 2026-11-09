@@ -95,10 +95,11 @@ jobs:
 
       - name: Regenerate dist bundles
         run: |
-          cyrius distlib
-          cyrius distlib ai
-          echo "dist/prakash.cyr:    $(wc -c < dist/prakash.cyr) bytes"
-          echo "dist/prakash-ai.cyr: $(wc -c < dist/prakash-ai.cyr) bytes"
+          cyrius distlib --all
+          ./scripts/sync-deps-sidecar.sh
+          echo "dist/prakash.cyr:     $(wc -c < dist/prakash.cyr) bytes"
+          echo "dist/prakash-fft.cyr: $(wc -c < dist/prakash-fft.cyr) bytes"
+          echo "dist/prakash-ai.cyr:  $(wc -c < dist/prakash-ai.cyr) bytes"
 
       - name: Build
         run: |
@@ -120,10 +121,12 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           git archive --format=tar.gz --prefix="prakash-${TAG}/" -o "prakash-${TAG}-src.tar.gz" HEAD
-          # Ship both self-contained bundles so consumers can pull one via
-          # `[deps.prakash] modules = ["dist/prakash.cyr"]` (math-only) or
+          # Ship the three self-contained bundles so consumers can pull one via
+          # `[deps.prakash] modules = ["dist/prakash.cyr"]` (math-only),
+          # `["dist/prakash-fft.cyr"]` (+ the 2D FFT; declare [deps.hisab] too) or
           # `["dist/prakash-ai.cyr"]` (with the daimon/hoosh AI client).
           cp dist/prakash.cyr "prakash-${TAG}.cyr"
+          cp dist/prakash-fft.cyr "prakash-${TAG}-fft.cyr"
           cp dist/prakash-ai.cyr "prakash-${TAG}-ai.cyr"
           if [ -f build/prakash ]; then
             cp build/prakash "prakash-${TAG}-x86_64-linux"

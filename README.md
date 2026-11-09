@@ -2,7 +2,7 @@
 
 > **Prakash** (Sanskrit: प्रकाश — light, illumination) — optics and light simulation for AGNOS
 
-Physics of light: ray optics, wave optics, spectral math, lens geometry, atmospheric scattering, and physically-based rendering primitives. Written in [Cyrius](https://github.com/MacCracken/cyrius), ported from Rust (2.0.0). The 2D FFT behind `wave_pattern` comes from [hisab](https://github.com/MacCracken/hisab) — `num_fft` is prakash's single hisab entry point, and the rest, complex arithmetic included, is prakash's own.
+Physics of light: ray optics, wave optics, spectral math, lens geometry, atmospheric scattering, and physically-based rendering primitives. Written in [Cyrius](https://github.com/MacCracken/cyrius), ported from Rust (2.0.0). The 2D FFT behind `wave_pattern_fft` comes from [hisab](https://github.com/MacCracken/hisab) — `num_fft` is prakash's single hisab entry point, it ships only in the fft bundle, and the rest, complex arithmetic included, is prakash's own.
 
 Consumed by [ranga](https://github.com/MacCracken/ranga) (spectral/colour — **on Cyrius**, pulling `dist/prakash.cyr` as a git dep at 2.2.8; upgrade notes in [docs/guides/upgrading.md](docs/guides/upgrading.md)). [tanmatra](https://github.com/MacCracken/tanmatra), [soorat](https://github.com/MacCracken/soorat) and [kiran](https://github.com/MacCracken/kiran) use the frozen 1.x Rust crate; only tanmatra has a plan to move to the bundle. Details per consumer: [docs/architecture/overview.md](docs/architecture/overview.md#consumers).
 
@@ -11,8 +11,8 @@ Consumed by [ranga](https://github.com/MacCracken/ranga) (spectral/colour — **
 | Module | Files | Description |
 |--------|-------|-------------|
 | **ray** | ray_core, ray_fresnel, ray_trace, ray_prt, ray_simulate, ray_system, ray_dispersion, ray_fiber, ray_grin | Geometric optics: Snell, Fresnel (real + complex refractive index), reflection (2D/3D), critical/Brewster angle, Beer-Lambert, TIR, 12 materials. Dispersion (Sellmeier/Cauchy/Herzberger/Schott/Conrady) with analytic dn/dλ, d²n/dλ² and group index, chromatic aberration, fiber optics. **Fiber dispersion** (2.10.0): material, Gloge waveguide and total step-index D from the LP01 eigenvalue (exact within weak guidance), zero-dispersion wavelength. Sequential + recursive ray tracer with polarization, ray fans, spot diagrams, OPD, paraxial system builder, cardinal points. **GRIN ray tracing** (2.8.0): SELFOC, sech, radial/axial polynomial, Luneburg and Maxwell fish-eye profiles by Sharma's RK-Nyström, with optical path, rod and ball traces, SELFOC pitch and ABCD |
-| **spectral** | spectral_core, spectral_cie, spectral_photometry, spectral_fluor | Wavelength↔RGB, Planck (numerically stable), Wien, color-temperature→RGB, photon energy. CIE 1931/1964/2015 observers, XYZ, SPD integration, illuminants (A/D50/D65/F2/F11, all verified against published CIE chromaticities and CCTs), **CIE 13.3 CRI** (Ra plus per-sample R_i, validated against published Ra for F2/F11/D65/A), photometry (V(λ), CIE 1951 V'(λ), luminous flux/efficacy). **Fluorescence** (2.15.0): excitation and emission spectra as `Spd`s, peaks and the Stokes shift, quantum yield (rates, comparative method), the Donaldson re-radiation matrix for spectral rendering, Förster transfer (efficiency, R₀, overlap integral) |
-| **wave** | wave_core, wave_polarization, wave_coherence, wave_airy, wave_fabry_perot, wave_diffraction, wave_doe, wave_zernike, wave_pattern, wave_beam, wave_focus | Interference, single/double-slit + grating diffraction, thin-film reflectance, Malus, Jones/Stokes/Mueller, coherence, Airy/Bessel, Fabry-Pérot, Fraunhofer/Fresnel/Huygens diffraction, AR coatings + TMM, **absorbing multilayers** (2.10.0: complex-index TMM, R/T/A for s and p, metals and absorbing substrates), Zernike wavefronts, 2D FFT patterns, PSF. **Gaussian beams** (2.6.0): TEM00, q-parameter ABCD propagation, resonator eigenmodes, mode coupling, Hermite-/Laguerre-Gaussian modes, M² and ISO 11146 second moments, orbital angular momentum. **Diffractive optics** (2.9.0): grating equation, blazed/multilevel/binary/Dammann efficiencies, diffractive lens and its Abbe number, hybrid achromats, Kogelnik volume holograms. **Vectorial focusing** (2.13.0): the Richards-Wolf field near the focus of a high-NA aplanatic lens for linear, elliptical, radial and azimuthal polarization, with a uniform, Gaussian or doughnut pupil or a `GaussianBeam`; it reduces to the Airy pattern at low NA |
+| **spectral** | spectral_core, spectral_cie, spectral_photometry, spectral_fluor, spectral_cie2006 | Wavelength↔RGB, Planck (numerically stable), Wien, color-temperature→RGB, photon energy. CIE 1931/1964/2015 observers, XYZ, SPD integration, illuminants (A/D50/D65/F2/F11, all verified against published CIE chromaticities and CCTs), **CIE 13.3 CRI** (Ra plus per-sample R_i, validated against published Ra for F2/F11/D65/A), photometry (V(λ), CIE 1951 V'(λ), luminous flux/efficacy). **Fluorescence** (2.15.0): excitation and emission spectra as `Spd`s, peaks and the Stokes shift, quantum yield (rates, comparative method), the Donaldson re-radiation matrix for spectral rendering, Förster transfer (efficiency, R₀, overlap integral). **CIE 2006 physiological observer** (2.15.2): cone fundamentals for any age 20–80 and field 1–10° from photopigment, macular and lens densities (CIE 170-1), and the CIE 2015 XYZ functions for 2° and 10° (CIE 170-2), pinned to the published tables |
+| **wave** | wave_core, wave_polarization, wave_coherence, wave_airy, wave_fabry_perot, wave_diffraction, wave_doe, wave_zernike, wave_pattern, wave_pattern_fft, wave_beam, wave_focus, wave_nonlinear, wave_nim | Interference, single/double-slit + grating diffraction, thin-film reflectance, Malus, Jones/Stokes/Mueller, coherence, Airy/Bessel, Fabry-Pérot, Fraunhofer/Fresnel/Huygens diffraction, AR coatings + TMM, **absorbing multilayers** (2.10.0: complex-index TMM, R/T/A for s and p, metals and absorbing substrates), Zernike wavefronts, point-source interference patterns, 2D FFT diffraction and the PSF (`wave_pattern_fft`, fft bundle only). **Gaussian beams** (2.6.0): TEM00, q-parameter ABCD propagation, resonator eigenmodes, mode coupling, Hermite-/Laguerre-Gaussian modes, M² and ISO 11146 second moments, orbital angular momentum. **Diffractive optics** (2.9.0): grating equation, blazed/multilevel/binary/Dammann efficiencies, diffractive lens and its Abbe number, hybrid achromats, Kogelnik volume holograms. **Vectorial focusing** (2.13.0): the Richards-Wolf field near the focus of a high-NA aplanatic lens for linear, elliptical, radial and azimuthal polarization, with a uniform, Gaussian or doughnut pupil or a `GaussianBeam`; it reduces to the Airy pattern at low NA. **Nonlinear optics** (2.15.2): SHG phase mismatch, coherence length, quasi-phase-matching period and d_eff, undepleted conversion efficiency; the Kerr index, n₂ from χ⁽³⁾, B-integral, self-phase modulation, Townes and Gaussian critical powers. **Negative-index media** (2.15.2): index and impedance of a passive (ε, μ), Drude, Lorentz and split-ring responses, Snell and Fresnel for ε, μ < 0, the slab at any kx, and the Veselago-Pendry lens with its loss-limited resolution |
 | **lens** | lens, lens_aberration | Thin/thick lens, lensmaker, mirrors, f-number/NA, FOV, MTF (mono/poly/through-focus), Seidel aberrations and their wavefront coefficients (W₀₄₀…W₃₁₁), aberrated OTF/MTF by pupil autocorrelation (Zernike or Seidel, sagittal/tangential, polychromatic), Petzval, depth of field, multi-element systems. **Fifth-order aberrations** (2.14.0): the Seidel and Buchdahl sums of a prescription surface by surface, twelve fifth-order coefficients in Rimmer's letters, each split into intrinsic and induced, pinned to real rays |
 | **pbr** | pbr_core, pbr_advanced | Cook-Torrance, GGX/Beckmann NDF, Smith geometry, Fresnel-Schlick, Lambert; anisotropy, sheen, clearcoat, SSS, iridescence, volumetric scattering, importance sampling, split-sum IBL |
 | **atmosphere** | atmosphere | Rayleigh/Mie scattering, King factor, sky color, air mass (Kasten-Young), optical depth, sunset gradient |
@@ -35,9 +35,10 @@ cyrius   = "6.7.18"
 # ganita provides the transcendentals (acos/asin/atan2/pow/sinh/…) and subsumes
 # matrix/linalg. math stays for comparisons/clamp/lerp/min/max + polyfills.
 # This is dist/prakash.deps verbatim — the stdlib folds the core bundle needs in
-# scope. ⚠ Do not shorten it to the `# Requires` block at the head of the bundle:
-# that block is verified with hisab in scope and names only bayan. Without ganita
-# the bundle does not build, and without sakshi it fails on SK_TRACE/sakshi_trace.
+# scope, on any stdlib from the cyrius 6.6.13 floor up. At the pinned 6.7.18 the
+# bundle's own `# Requires` block names the nine it really needs, and
+# `include "dist/prakash.cyr"` compiles on its own; on an older stdlib that block is
+# short (6.6.13's bayan does not pull in syscalls or io), so declare this list.
 # The JSON surface needs bayan >= 1.5.10 (cyrius >= 6.6.13).
 stdlib = [
     "syscalls", "string", "alloc", "str", "fmt", "vec", "io", "args",
@@ -47,21 +48,23 @@ stdlib = [
 # The ai bundle additionally needs:
 #   net http tls async random fdlopen dynlib chrono sandhi
 
-[deps.hisab]
-# ⚠ Only needed if you call the 2D-FFT surface — diffraction_pattern_2d,
-# diffraction_pattern_circular, psf_from_wavefront, psf_diffraction_limited.
-# Without it the bundle still builds and every other entry point works; you get
-# one `undefined function 'num_fft'` warning, and calling one of those four
-# refuses to build. Everything else in prakash is self-contained. CI proves this
-# on every commit: scripts/check-consumer-link.sh.
-git     = "https://github.com/MacCracken/hisab.git"
-tag     = "3.4.1"
-modules = ["dist/hisab.cyr"]
-
 [deps.prakash]
 git     = "https://github.com/MacCracken/prakash.git"
-tag     = "2.15.1"
-modules = ["dist/prakash.cyr"]        # math-only core (no TLS)
+tag     = "2.15.2"
+modules = ["dist/prakash.cyr"]        # math-only core (no TLS, no hisab)
+# The core compiles warning-free with no hisab: everything in prakash is
+# self-contained except the 2D-FFT surface (diffraction_pattern_2d,
+# diffraction_pattern_circular, psf_from_wavefront, psf_diffraction_limited).
+# CI proves it on every commit: scripts/check-consumer-link.sh.
+#
+# For that surface, pull the fft bundle instead and declare hisab yourself
+# (prakash's own hisab dep is test-scoped and never reaches your resolve):
+# modules = ["dist/prakash-fft.cyr"]
+#   [deps.hisab]
+#   git     = "https://github.com/MacCracken/hisab.git"
+#   tag     = "3.4.1"
+#   modules = ["dist/hisab.cyr"]
+#
 # For the AI client instead, pull the ai bundle (adds the sandhi HTTP/TLS stack):
 # modules = ["dist/prakash-ai.cyr"]
 ```
@@ -94,20 +97,25 @@ var transmitted = malus_law(F64_ONE, F64_PI_4);
 
 **Errors are reported, not guessed.** A function that cannot answer writes a `PK_ERR_*` code through `err_out` and returns 0, or returns NaN if it is a scalar function. It never returns a plausible-looking number. `err_out` must point to 8 writable bytes: every function writes it first. A null handle, null output buffer or null input buffer is refused rather than dereferenced.
 
-## Two Bundles
+## Three Bundles
 
-`cyrius distlib` emits two self-contained bundles — a consumer links **one**:
+`cyrius distlib --all` emits three self-contained bundles — a consumer links **one**:
 
-| Bundle | Contents | Pulls TLS? |
-|--------|----------|-----------|
-| `dist/prakash.cyr` | all optics + serialize (math-only core) | no |
-| `dist/prakash-ai.cyr` | the same core **plus** the daimon/hoosh AI client | yes (sandhi) |
+| Bundle | Contents | Needs hisab? | Pulls TLS? |
+|--------|----------|-----------|-----------|
+| `dist/prakash.cyr` | all optics + serialize (math-only core) | no | no |
+| `dist/prakash-fft.cyr` | the same core **plus** the 2D-FFT surface (`wave_pattern_fft`) | yes, declared by the consumer | no |
+| `dist/prakash-ai.cyr` | the same core **plus** the daimon/hoosh AI client | no | yes (sandhi) |
+
+Until 2.15.2 the core and ai bundles carried the FFT surface too, so a consumer without
+hisab compiled an `undefined function 'num_fft'` warning; see
+[docs/guides/upgrading.md](docs/guides/upgrading.md).
 
 ## Architecture
 
 ```
 prakash (Cyrius)
-  ├── hisab   (git dep, tag 3.4.1) — FFT (num_fft) for wave_pattern
+  ├── hisab   (git dep, tag 3.4.1, test scope) — FFT (num_fft), fft bundle only
   ├── ganita  (stdlib) — transcendentals + linear algebra
   ├── bayan   (stdlib) — JSON (serialize module)
   ├── sakshi  (stdlib) — logging (trace diagnostics)
@@ -117,11 +125,11 @@ prakash (Cyrius)
 ## Building
 
 ```sh
-cyrius deps                 # resolve the hisab git dep
-for f in tests/*.tcyr; do cyrius test "$f"; done   # 14191 assertions, 39 suites
-cyrius distlib              # regenerate dist/prakash.cyr
-cyrius distlib ai           # regenerate dist/prakash-ai.cyr
-cyrius bench tests/prakash.bcyr                     # 185 benchmarks
+cyrius deps                 # resolve the hisab git dep (test scope)
+for f in tests/*.tcyr; do cyrius test "$f"; done   # 14647 assertions, 42 suites
+cyrius distlib --all        # regenerate dist/prakash{,-fft,-ai}.cyr
+./scripts/sync-deps-sidecar.sh   # then rewrite the dist/*.deps sidecars
+cyrius bench tests/prakash.bcyr                     # 195 benchmarks
 ./scripts/bench-history.sh  # append to the CSV history + benchmarks.md
 ```
 

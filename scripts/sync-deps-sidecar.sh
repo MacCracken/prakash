@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rewrite dist/*.deps to state the truth for prakash's TWO bundles.
+# Rewrite dist/*.deps to state the truth for prakash's THREE bundles.
 #
 # WHY THIS EXISTS
 # ---------------
@@ -13,50 +13,62 @@
 # own cyrius.cyml. We correct the sidecar because a published file should be
 # true, not because a build breaks without it.
 #
-# ⛔ 2.10.1: THE REASON THIS SCRIPT EXISTS CHANGED UNDER IT. Through cyrius 6.6.17
-# the generator emitted `[deps] stdlib` unioned with an include-scan for the base
-# bundle and a pruned inference for profiles, which was backwards for prakash: the
-# base (dist/prakash.cyr, math-only) is the NARROW bundle and the profile
-# (dist/prakash-ai.cyr, + TLS) the WIDE one. 6.6.18 threw that away. A sidecar is
-# now whatever a compile-verify fixpoint proves the bundle needs, and the bundle
-# opens with a matching `# Requires` include block. That fixed the inversion and
-# opened a new hole, because the verify runs with the package's NAMED deps in scope:
+# ⛔ 2.10.1 AND 2.15.2: THE REASON THIS SCRIPT EXISTS HAS CHANGED TWICE.
+# Through cyrius 6.6.17 the generator emitted `[deps] stdlib` unioned with an
+# include-scan for the base bundle and a pruned inference for profiles, which was
+# backwards for prakash: the base (dist/prakash.cyr, math-only) is the NARROW
+# bundle. 6.6.18 threw that away. A sidecar is now whatever a compile-verify
+# fixpoint proves the bundle needs, and the bundle opens with a matching
+# `# Requires` include block.
 #
-#   [deps.hisab]'s own requires block supplies math and ganita, and its
-#   [deps.sakshi] supplies sakshi, so the generator derives
-#     dist/prakash.deps     = bayan
-#     dist/prakash-ai.deps  = sandhi bayan
-#   "compile-verified", and FALSE for a consumer without hisab, which the README
-#   promises works and ranga depends on. Measured through 6.7.18: the bundle with only
-#   those leaves is refused, on SK_TRACE and the unresolved ganita_* and sakshi_*
-#   calls (at 6.7.18 bayan's own chain reaches math, so F64_ONE no longer fails), and
-#   scripts/check-consumer-link.sh fails on the generated sidecar and passes on
-#   this script's. With [deps.hisab] deleted from a scratch manifest the same
-#   generator derives `math sakshi ganita string alloc vec fnptr result bayan str`
-#   and warns on num_fft, so the verify is right about the question it is asked;
-#   "does this build WITHOUT the optional dep" is not that question.
+# Through 2.15.1 that verify ran with hisab in scope, because [deps.hisab] was a
+# production dep: hisab's own requires block supplied math and ganita, and its
+# [deps.sakshi] supplied sakshi, so the generator derived `bayan` alone for the core,
+# FALSE for a consumer without hisab. 2.15.2 made hisab `scope = "test"`, which
+# distlib never sees, and the generator now derives, without hisab, at cyrius 6.7.18:
+#     dist/prakash.deps      = math sakshi ganita string alloc vec fnptr bayan str
+#     dist/prakash-fft.deps  = the same + result
+#     dist/prakash-ai.deps   = math sakshi sandhi ganita string alloc vec fnptr bayan str fmt
+# That is true AT THE PIN, and the `# Requires` block it writes now lets
+# `include "dist/prakash.cyr"` compile on its own (scripts/check-consumer-link.sh,
+# check 3). It is still not what this file publishes, for a reason that is new:
+#
+#   THE FIXPOINT IS THE PINNED SNAPSHOT'S INCLUDE CLOSURE. At 6.7.18 bayan's own
+#   requires block pulls in syscalls, io, result and fmt, so the fixpoint never needs
+#   to name them. A consumer on an older snapshot does: measured with
+#   `scripts/check-consumer-link.sh --root ~/.cyrius/versions/6.6.13 <its cycc>`,
+#   the 9 generated leaves are refused on SYS_WRITE / SYS_EXIT (bayan.cyr:708),
+#   file_*, Ok and Err, and the declared list below passes, warning-free. The
+#   README states a cyrius >= 6.6.13 floor for the JSON surface, so the published
+#   sidecar must hold there too.
+#
+# So the core and fft sidecars are the declared stdlib minus the AI-only folds, and
+# the ai sidecar is the full declared list. The fft bundle needs hisab as well, but
+# hisab is a package, not a stdlib leaf, so no sidecar can name it: its consumers
+# declare [deps.hisab] (README, Quick Start).
 #
 # ⚠ Two consequences of overriding it, both expected:
 #   - `cyrius distlib --check` reads STALE after this script, because it compares
-#     against the generated sidecar. CI runs distlib, this script and
-#     `git diff dist/` instead; do the same.
-#   - the `# Requires` block in each bundle still names only the generated leaves,
-#     so `include "dist/prakash.cyr"` alone does not compile. Consumers declare
-#     this sidecar's leaves, as the README says.
+#     against the generated sidecar. CI runs `cyrius distlib --all`, this script
+#     and `git diff dist/` instead; do the same.
+#   - the `# Requires` block in each bundle names the generated leaves, which are
+#     the pinned closure. At the pin the core bundle needs nothing more; on an
+#     older stdlib a consumer declares this sidecar's leaves, as the README says.
 #
 # Upstream issue (fix shipped v6.5.10, prakash's inverted layout not covered):
 #   cyrius docs/development/issues/archived/2026-08-07-distlib-deps-sidecar-under-reports.md
 # setu set the precedent of a lib owning dist/ and correcting its own sidecar.
 #
 # USAGE
-#   ./scripts/sync-deps-sidecar.sh            # rewrite both sidecars
-#   ./scripts/sync-deps-sidecar.sh --check    # exit 1 if either has drifted
+#   ./scripts/sync-deps-sidecar.sh            # rewrite the three sidecars
+#   ./scripts/sync-deps-sidecar.sh --check    # exit 1 if any has drifted
 #
-# Run after every `cyrius distlib` / `cyrius distlib ai`.
+# Run after every `cyrius distlib --all`.
 set -euo pipefail
 
 MANIFEST="cyrius.cyml"
 CORE_DEPS="dist/prakash.deps"
+FFT_DEPS="dist/prakash-fft.deps"
 AI_DEPS="dist/prakash-ai.deps"
 
 # Folds pulled in ONLY by src/ai.cyr's sandhi HTTP client. These are exactly what
@@ -88,7 +100,7 @@ is_ai_only() {
 }
 
 emit() {
-    # $1 = "core" | "ai"
+    # $1 = "core" | "ai" (the fft bundle is the core plus hisab, a package: "core")
     printf '# cyrius dep sidecar - stdlib leaves this fold requires in scope.\n'
     printf '# Maintained by scripts/sync-deps-sidecar.sh (NOT by `cyrius distlib` —\n'
     printf '# see that script for why prakash overrides the generated sidecar).\n'
@@ -108,7 +120,7 @@ fi
 
 if [ "${1:-}" = "--check" ]; then
     rc=0
-    for pair in "core:$CORE_DEPS" "ai:$AI_DEPS"; do
+    for pair in "core:$CORE_DEPS" "core:$FFT_DEPS" "ai:$AI_DEPS"; do
         profile="${pair%%:*}"; path="${pair#*:}"
         if ! diff -q <(emit "$profile") "$path" >/dev/null 2>&1; then
             echo "::error file=$path::deps sidecar drift — run ./scripts/sync-deps-sidecar.sh"
@@ -116,11 +128,13 @@ if [ "${1:-}" = "--check" ]; then
             rc=1
         fi
     done
-    [ $rc -eq 0 ] && echo "deps sidecars up to date (core $(( declared_count - $(echo $AI_ONLY | wc -w) )) folds, ai $declared_count)"
+    [ $rc -eq 0 ] && echo "deps sidecars up to date (core and fft $(( declared_count - $(echo $AI_ONLY | wc -w) )) folds, ai $declared_count)"
     exit $rc
 fi
 
 emit core > "$CORE_DEPS"
+emit core > "$FFT_DEPS"
 emit ai   > "$AI_DEPS"
 echo "wrote $CORE_DEPS ($(grep -vc '^#' "$CORE_DEPS") folds — TLS stack excluded)"
+echo "wrote $FFT_DEPS ($(grep -vc '^#' "$FFT_DEPS") folds — the core's; hisab is a package, declared by the consumer)"
 echo "wrote $AI_DEPS ($(grep -vc '^#' "$AI_DEPS") folds — full stack)"

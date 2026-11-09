@@ -144,42 +144,48 @@ jobs:
           ./scripts/check-must-use.sh "${{ github.event.pull_request.base.sha || 'HEAD^' }}"
 
       - name: Verify dist bundles are in sync with lib/
-        # prakash ships TWO bundles: `cyrius distlib` -> dist/prakash.cyr
-        # (math-only) and `cyrius distlib ai` -> dist/prakash-ai.cyr (+ AI
-        # client). Fail CI if either committed bundle drifts from what the
-        # current lib/ + src/ would produce — regenerate both and commit.
+        # prakash ships THREE bundles (2.15.2): dist/prakash.cyr (math-only),
+        # dist/prakash-fft.cyr (+ the four FFT entry points, which need hisab) and
+        # dist/prakash-ai.cyr (+ the AI client). `cyrius distlib --all` writes every
+        # profile. Fail CI if any committed bundle drifts from what the current lib/ +
+        # src/ would produce, or if one is missing — regenerate and commit.
         run: |
-          cyrius distlib
-          cyrius distlib ai
-          # `cyrius distlib` compile-verifies the .deps sidecars with hisab in
-          # scope, which hides leaves a hisab-free consumer needs, so we rewrite
-          # them from the manifest. See the script header.
+          cyrius distlib --all
+          # The generated .deps sidecars are the PINNED stdlib's include closure, which
+          # is short for an older snapshot (the README's >= 6.6.13 floor), so we
+          # rewrite them from the manifest. See the script header.
           ./scripts/sync-deps-sidecar.sh
-          if ! git diff --quiet dist/; then
-            echo "ERROR: a dist artifact is stale. Run 'cyrius distlib && cyrius distlib ai"
+          if ! git diff --quiet dist/ || [ -n "$(git status --porcelain --untracked-files=all dist/)" ]; then
+            echo "ERROR: a dist artifact is stale or untracked. Run 'cyrius distlib --all"
             echo "       && ./scripts/sync-deps-sidecar.sh' and commit."
             git --no-pager diff --stat dist/
+            git status --porcelain --untracked-files=all dist/
             exit 1
           fi
           echo "dist/ bundles and .deps sidecars are in sync"
 
-      - name: Verify core bundle is TLS-free
-        # The two-bundle split's whole promise: dist/prakash.cyr is math-only, so
-        # a consumer that wants optics never compiles TLS. This also validates
-        # the AI_ONLY fold list in scripts/sync-deps-sidecar.sh — if a core
-        # module ever starts using one of those folds, the sidecar would begin
-        # under-reporting, and this fails first.
+      - name: Verify core and fft bundles are TLS-free
+        # The bundle split's whole promise: dist/prakash.cyr is math-only, so a
+        # consumer that wants optics never compiles TLS, and dist/prakash-fft.cyr
+        # adds hisab's FFT and nothing else. This also validates the AI_ONLY fold
+        # list in scripts/sync-deps-sidecar.sh — if a core module ever starts using
+        # one of those folds, the sidecar would begin under-reporting, and this fails
+        # first.
         run: |
-          if grep -nE '\bsandhi_|\btls_[a-z]|\bhttp_[a-z]|\btcp_|\bdynlib_|\brand_[a-z]' dist/prakash.cyr; then
-            echo "::error::dist/prakash.cyr references an AI/TLS-only fold — the math-only bundle must not."
-            exit 1
-          fi
-          echo "dist/prakash.cyr is free of sandhi/TLS/net symbols"
+          for b in dist/prakash.cyr dist/prakash-fft.cyr; do
+            if grep -nE '\bsandhi_|\btls_[a-z]|\bhttp_[a-z]|\btcp_|\bdynlib_|\brand_[a-z]' "$b"; then
+              echo "::error::$b references an AI/TLS-only fold — only the ai bundle may."
+              exit 1
+            fi
+            echo "$b is free of sandhi/TLS/net symbols"
+          done
 
-      - name: Core bundle links as a consumer links it (no hisab)
-        # README promises dist/prakash.cyr builds without hisab, with one
-        # num_fft warning. ranga depends on that and nothing else here checks it:
-        # the examples below run inside this manifest, which declares hisab.
+      - name: Bundles link as a consumer links them
+        # 2.15.2: the core bundle compiles WARNING-FREE with only its sidecar's
+        # leaves and no hisab, and on its own # Requires block; the fft bundle
+        # refuses an FFT call without hisab, for num_fft, and builds an Airy pattern
+        # with it. ranga depends on the first and nothing else here checks it: the
+        # examples below run inside this manifest. See the script header.
         run: ./scripts/check-consumer-link.sh
 
       - name: Build

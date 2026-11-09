@@ -62,27 +62,29 @@ cyrius deny src/main.cyr
 scripts/check-must-use.sh --selftest
 scripts/check-must-use.sh
 
-# Bundles must match lib/ (regenerate + commit if they drift).
-# Sync the .deps sidecars after distlib: `cyrius distlib` gets them backwards
-# for prakash's inverted two-bundle layout (base = narrow math-only, profile =
-# wide + TLS). They are published metadata, not an enforced contract — see the
-# script header for what was actually measured.
-cyrius distlib && cyrius distlib ai
+# Bundles must match lib/ (regenerate + commit if they drift). Three of them:
+# core, fft (+ the hisab FFT surface) and ai (+ the TLS stack).
+# Sync the .deps sidecars after distlib: the generated ones are the pinned
+# stdlib's include closure, short for an older snapshot. They are published
+# metadata, not an enforced contract — see the script header for what was
+# actually measured.
+cyrius distlib --all
 ./scripts/sync-deps-sidecar.sh
 git diff --quiet dist/ || echo "dist/ stale — commit it"
 
-# The core bundle must link as a consumer links it: only dist/prakash.deps's
-# stdlib leaves, NO hisab. ranga depends on this, and the examples cannot see it
-# (they run inside this manifest, which declares hisab).
+# The bundles must link as a consumer links them: the core with only
+# dist/prakash.deps's stdlib leaves, NO hisab and NO warning; the fft bundle
+# refusing an FFT call without hisab and building one with it. ranga depends on
+# the first, and the examples cannot see it (they run inside this manifest).
 ./scripts/check-consumer-link.sh
 
 # Tests + benchmarks
 for f in tests/*.tcyr; do cyrius test "$f"; done
 cyrius bench tests/prakash.bcyr
 
-# The core bundle must stay free of the TLS stack — CI greps for exactly this.
+# The core and fft bundles must stay free of the TLS stack — CI greps for exactly this.
 grep -nE '\bsandhi_|\btls_[a-z]|\bhttp_[a-z]|\btcp_|\bdynlib_|\brand_[a-z]' \
-  dist/prakash.cyr && echo "TLS leaked into the math-only bundle"
+  dist/prakash.cyr dist/prakash-fft.cyr && echo "TLS leaked into a math-only bundle"
 
 # Or run the whole project sweep in one command — it must exit 0.
 # ⚠ Exit 0 is not enough: at 6.7.18 `cyrius audit` exits 0 even when the bench fails
@@ -106,9 +108,9 @@ cyrius test tests/ | grep -E '^[0-9]+ passed, [0-9]+ failed \([0-9]+ total\)$' \
 2. **Keep commits focused** — one logical change per commit.
 3. **Write tests** — new features require tests (a `.tcyr` suite); bug fixes
    require a regression test.
-4. **Regenerate bundles** — if you touch a `[lib]`/`[lib.ai]` module, run
-   `cyrius distlib && cyrius distlib ai && ./scripts/sync-deps-sidecar.sh` and
-   commit the updated `dist/` (both `*.cyr` bundles **and** the `*.deps` sidecars).
+4. **Regenerate bundles** — if you touch a `[lib]`/`[lib.fft]`/`[lib.ai]` module, run
+   `cyrius distlib --all && ./scripts/sync-deps-sidecar.sh` and commit the updated
+   `dist/` (the three `*.cyr` bundles **and** the `*.deps` sidecars).
 5. **Run the local CI gate** (above) — lint, fmt, tests, and bench must be green.
 6. **Open a PR** against `main` with a clear description of the change.
 

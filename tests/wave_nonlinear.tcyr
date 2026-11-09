@@ -1,0 +1,489 @@
+# wave_nonlinear test suite — second-harmonic generation and the optical Kerr effect (2.15.2).
+#
+# References, none of them this code:
+# - SHG's prefactor through the other unit system: Boyd's Gaussian-units intensity
+#   512 pi^5 d^2 L^2 I^2 sinc^2/(n^3 lambda^2 c), with d, I, L and lambda converted from SI
+#   (d_esu = d_SI c/(4 pi 1e6), c in cm/s). It shares no constant with the SI form: eps0 c meets
+#   4 pi 1e-7 there, so the two agree to the 5.5e-10 by which the 2019 SI moved mu0.
+# - The phase integral |int_0^L e^(i dk z) dz|^2 by Simpson's rule, against L^2 sinc^2(dk L/2).
+# - A periodically poled crystal summed segment by segment in closed form: N periods with d
+#   reversed every coherence length pi/dk give |4 N/dk|^2, the field of a phase-matched crystal
+#   2 N l_c long with d_eff = 2 d/pi. That pins the coherence length's definition, the QPM
+#   period and Fejer's 2/pi together.
+# - kerr_n2_from_chi3 through Boyd's esu form n2 = 12 pi^2 1e7 chi3_esu/(n0^2 c) cm^2/W.
+# - The Townes constant N_c, shot here from Laplacian(R) - R + R^3 = 0: bisection on R(0) with
+#   RK4, then the norm 2 pi int R^2 r dr by the trapezoid at two steps and Richardson.
+# - The literature: sinc^2 = 1/2 at |x| = 1.391557378 (solved by bisection), Agrawal's 0.86,
+#   Fejer's 2/pi, Fibich & Gaeta's 1.8962 for a Gaussian beam ("about 2%" above Townes), Marburger's
+#   older 3.77/(8 pi), Weinstein's R(0) = 2.2062.
+# - Invariants: the harmonic peaks at one coherence length and vanishes at two; a positive n2
+#   red-shifts a pulse's leading edge; the B-integral adds over elements.
+
+include "src/error.cyr"
+include "src/wave_nonlinear.cyr"
+
+fn _fd(num, den) { return f64_div(f64_from(num), f64_from(den)); }
+fn _near(a, b, tol) { return f64_le(f64_abs(f64_sub(a, b)), tol); }
+fn _assert_near(a, b, tol, msg) { assert(_near(a, b, tol), msg); }
+fn _assert_rel(a, b, rel, msg) { assert(_near(a, b, f64_mul(rel, f64_abs(b))), msg); }
+fn _is_nan(x) { return (x & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000; }
+fn _sq(x) { return f64_mul(x, x); }
+# m 10^-p, exact in the power of ten for p <= 22.
+fn _sci(m, p) {
+    var t = F64_ONE;
+    for (var k = 0; k < p; k = k + 1) { t = f64_mul(t, f64_from(10)); }
+    return f64_div(f64_from(m), t);
+}
+
+var Z = f64_from(0);
+var ONE = F64_ONE;
+var INF = 0x7FF0000000000000;
+var NAN = 0x7FF8000000000000;
+var HALF = _fd(1, 2);
+
+alloc_init();
+var e = 0;
+
+# A KTP-like doubler at 1064 nm: the indices are illustrative, not a crystal's.
+var WL = _fd(1064, 1000000000);          # 1064 nm
+var NF = _fd(183, 100);
+var NS = _fd(1889, 1000);
+var D  = _fd(3, 1000000000000);          # 3 pm/V
+var L  = _fd(1, 100);                    # 1 cm
+var I  = f64_from(1000000000);           # 1e9 W/m^2 = 0.1 MW/cm^2: an efficiency of 0.37%
+
+# ── Phase mismatch, coherence length, QPM period ────────
+test_group("shg_phase_mismatch");
+
+# k(2w) - 2 k(w), each wavevector formed from its own wavelength.
+var _k2 = f64_div(f64_mul(F64_TAU, NS), f64_div(WL, F64_TWO));
+var _k1 = f64_div(f64_mul(F64_TAU, NF), WL);
+var DK = shg_phase_mismatch(NF, NS, WL);
+_assert_rel(DK, f64_sub(_k2, f64_mul(F64_TWO, _k1)), _fd(1, 1000000000000), "dk = k(2w) - 2 k(w)");
+assert(f64_gt(DK, Z) == 1, "dk > 0 when the harmonic sees the higher index");
+assert(f64_lt(shg_phase_mismatch(NS, NF, WL), Z) == 1, "dk < 0 for the reverse order");
+assert_eq(shg_phase_mismatch(NF, NF, WL), Z, "dk = +0 at equal indices");
+assert(_is_nan(shg_phase_mismatch(Z, NS, WL)) == 1, "n_fund = 0 refused");
+assert(_is_nan(shg_phase_mismatch(NF, f64_neg(NS), WL)) == 1, "a negative n_sh refused");
+assert(_is_nan(shg_phase_mismatch(NF, NS, Z)) == 1, "lambda = 0 refused");
+assert(_is_nan(shg_phase_mismatch(NF, NS, INF)) == 1, "lambda = inf refused");
+assert(_is_nan(shg_phase_mismatch(NAN, NS, WL)) == 1, "NaN index refused");
+
+test_group("shg_coherence_length");
+var LC = shg_coherence_length(NF, NS, WL);
+_assert_rel(LC, f64_div(F64_PI, DK), _fd(1, 1000000000000), "l_c = pi/dk");
+_assert_rel(LC, f64_div(WL, f64_mul(f64_from(4), f64_sub(NS, NF))), _fd(1, 1000000000000),
+  "l_c = lambda/(4 dn)");
+assert_eq(shg_coherence_length(NS, NF, WL), LC, "l_c is the same for either sign of dn");
+assert_eq(shg_coherence_length(NF, NF, WL), INF, "l_c = +inf at phase matching");
+_assert_rel(shg_qpm_period(NF, NS, WL), f64_mul(F64_TWO, LC), _fd(1, 1000000000000000), "period = 2 l_c");
+assert_eq(shg_qpm_period(NF, NF, WL), INF, "period = +inf at phase matching");
+assert(_is_nan(shg_coherence_length(NF, NS, f64_neg(WL))) == 1, "negative lambda refused");
+assert(_is_nan(shg_qpm_period(NF, Z, WL)) == 1, "n_sh = 0 refused");
+
+# ── The phase-matching factor ────────
+test_group("shg_phase_matching_factor");
+assert_eq(shg_phase_matching_factor(Z, L), ONE, "1 at dk = 0");
+assert_eq(shg_phase_matching_factor(DK, Z), ONE, "1 at L = 0");
+# sinc^2(x) = 1/2 at x = 1.391557378251510 (solved by bisection).
+var X_HALF = 0x3FF643D1AB619055;
+_assert_near(shg_phase_matching_factor(f64_mul(F64_TWO, X_HALF), ONE), HALF, _fd(1, 1000000000000000),
+  "1/2 at dk L/2 = 1.3915574");
+_assert_near(shg_phase_matching_factor(f64_mul(f64_from(-2), X_HALF), ONE), HALF, _fd(1, 1000000000000000),
+  "even in dk");
+# Zeros at dk L = 2 pi m.
+for (var _m = 1; _m <= 5; _m = _m + 1) {
+    var _z = shg_phase_matching_factor(f64_mul(F64_TAU, f64_from(_m)), ONE);
+    assert(f64_lt(_z, _fd(1, 1000000000000000000)) == 1, "zero at dk L = 2 pi m");
+}
+# Small argument: 1 - x^2/3.
+var _xs = _fd(1, 1000);
+_assert_near(shg_phase_matching_factor(f64_mul(F64_TWO, _xs), ONE),
+  f64_sub(ONE, f64_div(_sq(_xs), f64_from(3))), _fd(1, 1000000000000), "1 - x^2/3 for small x");
+# Against |int_0^L e^(i dk z) dz|^2/L^2 by Simpson's rule (2000 intervals).
+fn _simpson_sinc2(dk, len) {
+    var n = 2000;
+    var h = f64_div(len, f64_from(n));
+    var re = f64_from(0);
+    var im = f64_from(0);
+    for (var k = 0; k <= n; k = k + 1) {
+        var w = f64_from(2);
+        if (k % 2 == 1) { w = f64_from(4); }
+        if ((k == 0) | (k == n)) { w = F64_ONE; }
+        var ph = f64_mul(dk, f64_mul(f64_from(k), h));
+        re = f64_add(re, f64_mul(w, _prk_cos(ph)));
+        im = f64_add(im, f64_mul(w, _prk_sin(ph)));
+    }
+    var s = f64_div(h, f64_from(3));
+    re = f64_mul(re, s);
+    im = f64_mul(im, s);
+    return f64_div(f64_add(_sq(re), _sq(im)), _sq(len));
+}
+_assert_near(shg_phase_matching_factor(DK, f64_mul(LC, _fd(33, 10))), _simpson_sinc2(DK, f64_mul(LC, _fd(33, 10))),
+  _fd(1, 100000000000), "sinc^2 against Simpson, L = 3.3 l_c");
+_assert_near(shg_phase_matching_factor(DK, f64_mul(LC, _fd(7, 10))), _simpson_sinc2(DK, f64_mul(LC, _fd(7, 10))),
+  _fd(1, 100000000000), "sinc^2 against Simpson, L = 0.7 l_c");
+assert(_is_nan(shg_phase_matching_factor(INF, L)) == 1, "dk = inf refused");
+assert(_is_nan(shg_phase_matching_factor(DK, f64_neg(L))) == 1, "negative L refused");
+assert(_is_nan(shg_phase_matching_factor(NAN, L)) == 1, "NaN dk refused");
+
+# ── The conversion efficiency ────────
+test_group("shg_efficiency against Gaussian units");
+# Boyd's Gaussian-units form, from SI inputs converted to cgs here.
+fn _eta_cgs(d_si, nf, ns, wl_m, len_m, i_si, dk) {
+    var c_cgs = f64_from(29979245800);                         # cm/s
+    var c4 = f64_div(f64_from(299792458), f64_from(10000));     # c/(1e6 cm/s)
+    var d_esu = f64_div(f64_mul(d_si, c4), f64_mul(f64_from(4), F64_PI));
+    var len_cm = f64_mul(len_m, f64_from(100));
+    var wl_cm = f64_mul(wl_m, f64_from(100));
+    var i_cgs = f64_mul(i_si, f64_from(1000));                 # erg/(s cm^2)
+    var pi5 = f64_mul(f64_mul(_sq(F64_PI), _sq(F64_PI)), F64_PI);
+    var num = f64_mul(f64_mul(f64_mul(f64_from(512), pi5), _sq(f64_mul(d_esu, len_cm))), i_cgs);
+    var den = f64_mul(f64_mul(_sq(nf), ns), f64_mul(_sq(wl_cm), c_cgs));
+    var x = f64_mul(dk, f64_mul(len_m, _fd(1, 2)));
+    var sinc2 = F64_ONE;
+    if ((x & 0x7FFFFFFFFFFFFFFF) != 0) { sinc2 = _sq(f64_div(_prk_sin(x), x)); }
+    return f64_mul(f64_div(num, den), sinc2);
+}
+var ETA0 = shg_efficiency(D, NF, NS, WL, L, I, Z);
+_assert_rel(ETA0, _eta_cgs(D, NF, NS, WL, L, I, Z), _fd(1, 100000000), "phase matched: SI = Gaussian units");
+var ETA1 = shg_efficiency(D, NF, NS, WL, f64_mul(LC, _fd(13, 10)), I, DK);
+_assert_rel(ETA1, _eta_cgs(D, NF, NS, WL, f64_mul(LC, _fd(13, 10)), I, DK), _fd(1, 100000000),
+  "mismatched, L = 1.3 l_c: SI = Gaussian units");
+_assert_rel(shg_efficiency(_fd(17, 1000000000000), _fd(22, 10), _fd(23, 10), _fd(8, 10000000), _fd(3, 1000),
+    f64_from(50000000000000), Z),
+  _eta_cgs(_fd(17, 1000000000000), _fd(22, 10), _fd(23, 10), _fd(8, 10000000), _fd(3, 1000),
+    f64_from(50000000000000), Z), _fd(1, 100000000), "d = 17 pm/V, 800 nm, 3 mm: SI = Gaussian units");
+# The value itself, computed in Gaussian units outside this code: 3.738e-3 for 3 pm/V, 1 cm,
+# 0.1 MW/cm^2.
+_assert_rel(ETA0, 0x3F6E9F43BDE5323D, _fd(1, 100000000), "phase matched, the value: 3.738e-3");
+
+test_group("shg_efficiency scaling");
+_assert_rel(shg_efficiency(D, NF, NS, WL, f64_mul(L, F64_TWO), I, Z), f64_mul(ETA0, f64_from(4)),
+  _fd(1, 1000000000000000), "phase matched: L^2");
+_assert_rel(shg_efficiency(D, NF, NS, WL, L, f64_mul(I, F64_TWO), Z), f64_mul(ETA0, F64_TWO),
+  _fd(1, 1000000000000000), "linear in I (the harmonic quadratic)");
+_assert_rel(shg_efficiency(f64_mul(D, f64_from(3)), NF, NS, WL, L, I, Z), f64_mul(ETA0, f64_from(9)),
+  _fd(1, 1000000000000000), "d_eff^2");
+assert_eq(shg_efficiency(f64_neg(D), NF, NS, WL, L, I, Z), ETA0, "even in d_eff");
+assert_eq(shg_efficiency(D, NF, NS, WL, Z, I, Z), Z, "0 for L = 0");
+assert_eq(shg_efficiency(D, NF, NS, WL, L, Z, Z), Z, "0 for I = 0");
+# The harmonic peaks at one coherence length and vanishes at two.
+var _at1 = shg_efficiency(D, NF, NS, WL, LC, I, DK);
+var _below = shg_efficiency(D, NF, NS, WL, f64_mul(LC, _fd(99, 100)), I, DK);
+var _above = shg_efficiency(D, NF, NS, WL, f64_mul(LC, _fd(101, 100)), I, DK);
+assert((f64_gt(_at1, _below) & f64_gt(_at1, _above)) == 1, "the harmonic peaks at L = l_c");
+# At l_c it is (2/pi)^2 of the phase-matched harmonic of the same length.
+_assert_rel(_at1, f64_mul(_sq(_fd(2, 1)), f64_div(shg_efficiency(D, NF, NS, WL, LC, I, Z), _sq(F64_PI))),
+  _fd(1, 1000000000000), "at l_c: (2/pi)^2 of the phase-matched value");
+var _at2 = shg_efficiency(D, NF, NS, WL, f64_mul(LC, F64_TWO), I, DK);
+assert(f64_lt(_at2, f64_mul(_at1, _fd(1, 1000000000000))) == 1, "and vanishes at L = 2 l_c");
+assert(_is_nan(shg_efficiency(NAN, NF, NS, WL, L, I, Z)) == 1, "NaN d_eff refused");
+assert(_is_nan(shg_efficiency(INF, NF, NS, WL, L, I, Z)) == 1, "d_eff = inf refused");
+assert_eq(shg_efficiency(D, NF, NS, WL, L, 0x8000000000000000, Z), Z, "I = -0 gives +0");
+# Past |dk L/2| = 2^63 the factor is 0 (it is below 1/x^2 < 1.2e-38), not NaN.
+assert_eq(shg_phase_matching_factor(f64_from(1000000000000000000), f64_from(100)), Z, "dk L/2 = 5e19: 0, not NaN");
+assert_eq(shg_efficiency(D, NF, NS, WL, f64_from(100), I, f64_from(1000000000000000000)), Z,
+  "efficiency past 2^63 rad of mismatch: 0, not NaN");
+assert(_is_nan(shg_efficiency(D, Z, NS, WL, L, I, Z)) == 1, "n_fund = 0 refused");
+assert(_is_nan(shg_efficiency(D, NF, NS, Z, L, I, Z)) == 1, "lambda = 0 refused");
+assert(_is_nan(shg_efficiency(D, NF, NS, WL, f64_neg(L), I, Z)) == 1, "negative L refused");
+assert(_is_nan(shg_efficiency(D, NF, NS, WL, L, f64_neg(I), Z)) == 1, "negative I refused");
+assert(_is_nan(shg_efficiency(D, NF, NS, WL, L, INF, Z)) == 1, "I = inf refused");
+assert(_is_nan(shg_efficiency(D, NF, NS, WL, L, I, INF)) == 1, "dk = inf refused");
+
+# ── Quasi-phase-matching ────────
+test_group("shg_qpm_d_eff");
+_assert_rel(shg_qpm_d_eff(D, 1, HALF), f64_mul(f64_div(F64_TWO, F64_PI), D), _fd(1, 1000000000000000),
+  "first order, 50%: 2 d/pi");
+assert_eq(shg_qpm_d_eff(D, 2, HALF), Z, "second order, 50%: exactly 0");
+assert_eq(shg_qpm_d_eff(D, 4, HALF), Z, "fourth order, 50%: exactly 0");
+_assert_rel(shg_qpm_d_eff(D, 3, HALF), f64_neg(f64_div(f64_mul(F64_TWO, D), f64_mul(f64_from(3), F64_PI))),
+  _fd(1, 1000000000000000), "third order, 50%: -2 d/(3 pi)");
+# Second order at 25% duty: (2/(2 pi)) sin(pi/2) d = d/pi.
+_assert_rel(shg_qpm_d_eff(D, 2, _fd(1, 4)), f64_div(D, F64_PI), _fd(1, 1000000000000000),
+  "second order, 25%: d/pi");
+assert_eq(shg_qpm_d_eff(D, 1, Z), Z, "no poled fraction: 0");
+assert_eq(shg_qpm_d_eff(D, 1, ONE), Z, "all of one sign: 0");
+assert(_is_nan(shg_qpm_d_eff(D, 0, HALF)) == 1, "order 0 refused");
+assert(_is_nan(shg_qpm_d_eff(D, -1, HALF)) == 1, "a negative order refused");
+assert(_is_nan(shg_qpm_d_eff(D, 1, _fd(11, 10))) == 1, "duty 1.1 refused");
+assert(_is_nan(shg_qpm_d_eff(D, 1, f64_neg(HALF))) == 1, "negative duty refused");
+assert(_is_nan(shg_qpm_d_eff(INF, 1, HALF)) == 1, "d = inf refused");
+
+# Off 50% duty the fold of _nl_sinpi is exercised: sin(0.7 pi) = sin 54 deg = (1 + sqrt 5)/4 and
+# sin(0.9 pi) = sin 18 deg = (sqrt 5 - 1)/4, in closed form.
+var _s5 = f64_sqrt(f64_from(5));
+var _d54 = f64_mul(f64_div(F64_TWO, F64_PI), f64_mul(f64_div(f64_add(ONE, _s5), f64_from(4)), D));
+_assert_rel(shg_qpm_d_eff(D, 1, _fd(7, 10)), _d54,
+  _fd(1, 1000000000000000), "first order, 70%: (2/pi) sin 54 deg d");
+_assert_rel(shg_qpm_d_eff(D, 3, _fd(3, 10)),
+  f64_mul(f64_div(F64_TWO, f64_mul(f64_from(3), F64_PI)), f64_mul(f64_div(f64_sub(_s5, ONE), f64_from(4)), D)),
+  _fd(1, 1000000000000000), "third order, 30%: (2/(3 pi)) sin 18 deg d");
+assert_eq(shg_qpm_d_eff(f64_neg(D), 1, Z), Z, "a zero d_m is +0, whatever the sign of d");
+
+test_group("a periodically poled crystal, segment by segment");
+# N periods, d reversed every coherence length: the field integral is the sum of
+# +-int e^(i dk z) dz over each segment, in closed form. Its |.|^2 times the efficiency's prefactor
+# is the harmonic; it must equal a phase-matched crystal of the same length with d_eff = 2d/pi.
+fn _ppln_ratio(nper, dk) {
+    var lc = f64_div(F64_PI, dk);
+    var re = f64_from(0);
+    var im = f64_from(0);
+    for (var s = 0; s < 2 * nper; s = s + 1) {
+        var sg = F64_ONE;
+        if (s % 2 == 1) { sg = f64_neg(F64_ONE); }
+        var a = f64_mul(dk, f64_mul(f64_from(s), lc));
+        var b = f64_mul(dk, f64_mul(f64_from(s + 1), lc));
+        # int_a^b e^(i u) du/dk = (sin b - sin a, cos a - cos b)/dk
+        re = f64_add(re, f64_mul(sg, f64_div(f64_sub(_prk_sin(b), _prk_sin(a)), dk)));
+        im = f64_add(im, f64_mul(sg, f64_div(f64_sub(_prk_cos(a), _prk_cos(b)), dk)));
+    }
+    return f64_add(_sq(re), _sq(im));
+}
+var _np = 40;
+var _lq = f64_mul(f64_from(2 * _np), LC);
+# A phase-matched crystal of length L has field integral L: its |.|^2 is L^2.
+var _pp = _ppln_ratio(_np, DK);
+_assert_rel(_pp, _sq(f64_div(f64_mul(f64_from(4 * _np), ONE), DK)), _fd(1, 1000000000), "N periods: |4 N/dk|^2");
+var _eta_q = shg_efficiency(shg_qpm_d_eff(D, 1, HALF), NF, NS, WL, _lq, I, Z);
+var _eta_pp = f64_mul(f64_div(shg_efficiency(D, NF, NS, WL, _lq, I, Z), _sq(_lq)), _pp);
+_assert_rel(_eta_q, _eta_pp, _fd(1, 1000000000), "QPM crystal = phase-matched crystal with d_eff = 2d/pi");
+# The same crystal unpoled is back at zero after every whole period (each period spans two
+# coherence lengths).
+assert(f64_lt(shg_efficiency(D, NF, NS, WL, _lq, I, DK), f64_mul(_eta_q, _fd(1, 1000000000000))) == 1,
+  "the same length unpoled generates nothing");
+
+# ── The Kerr index and chi(3) ────────
+test_group("kerr_index");
+var N0 = _fd(145, 100);
+var N2 = _sci(32, 21);                          # 3.2e-20 m^2/W, fused silica
+_assert_rel(kerr_index(N0, N2, f64_from(1000000000000000000)), f64_add(N0, _fd(32, 1000)),
+  _fd(1, 1000000000000000), "n0 + n2 I at 1e18 W/m^2");
+assert_eq(kerr_index(N0, N2, Z), N0, "n0 at I = 0");
+assert(f64_lt(kerr_index(N0, f64_neg(N2), I), N0) == 1, "n2 < 0 lowers the index");
+assert(_is_nan(kerr_index(Z, N2, I)) == 1, "n0 = 0 refused");
+assert(_is_nan(kerr_index(N0, INF, I)) == 1, "n2 = inf refused");
+assert(_is_nan(kerr_index(N0, N2, f64_neg(I))) == 1, "negative I refused");
+
+test_group("kerr_n2_from_chi3 against esu");
+# Boyd: n2 (cm^2/W) = 12 pi^2 1e7 chi3_esu/(n0^2 c), chi3_SI = 4 pi chi3_esu/(c/1e6)^2.
+fn _n2_esu_route(chi3_si, n0) {
+    var c_cgs = f64_from(29979245800);
+    var c4 = f64_div(f64_from(299792458), f64_from(10000));
+    var chi_esu = f64_div(f64_mul(chi3_si, _sq(c4)), f64_mul(f64_from(4), F64_PI));
+    var n2_cm2 = f64_div(f64_mul(f64_mul(f64_from(120000000), _sq(F64_PI)), chi_esu), f64_mul(_sq(n0), c_cgs));
+    return f64_div(n2_cm2, f64_from(10000));
+}
+var CHI = _sci(25, 23);                          # 2.5e-22 m^2/V^2
+_assert_rel(kerr_n2_from_chi3(CHI, N0), _n2_esu_route(CHI, N0), _fd(1, 100000000), "SI = esu, fused silica");
+_assert_rel(kerr_n2_from_chi3(CHI, _fd(24, 10)), _n2_esu_route(CHI, _fd(24, 10)), _fd(1, 100000000),
+  "SI = esu, n0 = 2.4");
+# Boyd Table 4.1.2 lists 2.5e-22 m^2/V^2 against 3.2e-20 m^2/W for fused silica (n0 = 1.47 there).
+_assert_rel(kerr_n2_from_chi3(CHI, _fd(147, 100)), _sci(32, 21), _fd(3, 100),
+  "fused silica: 3.2e-20 m^2/W within Boyd's rounding");
+assert(f64_lt(kerr_n2_from_chi3(f64_neg(CHI), N0), Z) == 1, "a negative chi3 gives a negative n2");
+assert(_is_nan(kerr_n2_from_chi3(CHI, Z)) == 1, "n0 = 0 refused");
+assert(_is_nan(kerr_n2_from_chi3(NAN, N0)) == 1, "NaN chi3 refused");
+
+# ── Kerr phase and the B-integral ────────
+test_group("kerr_phase");
+var WL8 = _fd(8, 10000000);                     # 800 nm
+var I8 = f64_from(100000000000000000);          # 1e17 W/m^2 = 10 TW/cm^2
+var L8 = _fd(1, 1000);
+var PHI = kerr_phase(N2, I8, L8, WL8);
+_assert_rel(PHI, f64_div(f64_mul(f64_mul(F64_TAU, N2), f64_mul(I8, L8)), WL8), _fd(1, 1000000000000000),
+  "(2 pi/lambda) n2 I L");
+# 2 pi 3.2e-20 1e17 1e-3/8e-7 = 8 pi = 25.13 rad.
+_assert_rel(PHI, f64_mul(f64_from(8), F64_PI), _fd(1, 1000000000000), "8 pi rad for this fused-silica slab");
+assert(f64_lt(kerr_phase(f64_neg(N2), I8, L8, WL8), Z) == 1, "negative for n2 < 0");
+assert_eq(kerr_phase(N2, Z, L8, WL8), Z, "0 at I = 0");
+assert(_is_nan(kerr_phase(N2, I8, L8, Z)) == 1, "lambda = 0 refused");
+assert(_is_nan(kerr_phase(N2, I8, f64_neg(L8), WL8)) == 1, "negative L refused");
+assert_eq(kerr_phase(f64_neg(N2), Z, L8, WL8), Z, "n2 < 0 at I = 0: +0");
+# I L overflows, but n2 = 0: the phase is exactly 0, not 0 times inf.
+var _big = 0x7E37E43C8800759C;     # 1e300
+assert_eq(kerr_phase(Z, _big, _big, WL8), Z, "n2 = 0 with I L past the double range: 0");
+
+test_group("kerr_b_integral");
+var _bn = alloc(24);
+var _bi = alloc(24);
+var _bl = alloc(24);
+store64(_bn, N2);
+store64(_bn + 8, _sci(26, 21));   # 2.6e-20
+store64(_bn + 16, N2);
+store64(_bi, I8);
+store64(_bi + 8, f64_mul(I8, HALF));
+store64(_bi + 16, f64_mul(I8, _fd(1, 4)));
+store64(_bl, L8);
+store64(_bl + 8, f64_mul(L8, f64_from(3)));
+store64(_bl + 16, f64_mul(L8, F64_TWO));
+var B = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert_eq(e, PK_ERR_NONE, "three elements: success");
+var _bsum = f64_add(f64_add(kerr_phase(N2, I8, L8, WL8),
+    kerr_phase(_sci(26, 21), f64_mul(I8, HALF), f64_mul(L8, f64_from(3)), WL8)),
+  kerr_phase(N2, f64_mul(I8, _fd(1, 4)), f64_mul(L8, F64_TWO), WL8));
+_assert_rel(B, _bsum, _fd(1, 1000000000000000), "the sum of the elements' Kerr phases");
+assert_eq(kerr_b_integral(_bn, _bi, _bl, 1, WL8, &e), PHI, "one element: its Kerr phase");
+var _bb = kerr_b_integral(0, _bi, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a null n2 array refused");
+_bb = kerr_b_integral(_bn, 0, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a null intensity array refused");
+_bb = kerr_b_integral(_bn, _bi, 0, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a null length array refused");
+_bb = kerr_b_integral(_bn, _bi, _bl, 0, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "count = 0 refused");
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, Z, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_WAVELENGTH_RANGE)) == 1, "lambda = 0 refused");
+_bb = kerr_b_integral(_bn, _bi, _bl, 268435457, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "count = 2^28 + 1 refused before any load");
+# A refusal then a success: the success must clear the code.
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert_eq(e, PK_ERR_NONE, "a success after a refusal resets err_out");
+store64(_bn + 8, NAN);
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a NaN n2 in the path refused");
+store64(_bn + 8, INF);
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "an infinite n2 in the path refused");
+store64(_bn + 8, _sci(26, 21));
+store64(_bl + 16, f64_neg(L8));
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a negative length in the path refused");
+store64(_bl + 16, f64_mul(L8, F64_TWO));
+# Two elements whose terms overflow with opposite signs: inf - inf is no phase.
+var _on = alloc(16);
+var _oi = alloc(16);
+var _ol = alloc(16);
+store64(_on, ONE);
+store64(_on + 8, f64_neg(ONE));
+store64(_oi, _big);
+store64(_oi + 8, _big);
+store64(_ol, _big);
+store64(_ol + 8, _big);
+_bb = kerr_b_integral(_on, _oi, _ol, 2, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a sum past the double range refused");
+store64(_on, Z);
+store64(_on + 8, Z);
+_bb = kerr_b_integral(_on, _oi, _ol, 2, WL8, &e);
+assert((_bb == Z) & (e == PK_ERR_NONE), "n2 = 0 elements with I L past the double range: 0");
+store64(_bi + 8, f64_neg(I8));
+_bb = kerr_b_integral(_bn, _bi, _bl, 3, WL8, &e);
+assert((_is_nan(_bb) & (e == PK_ERR_INVALID_PARAMETER)) == 1, "a negative intensity in the path refused");
+
+# ── Self-phase modulation ────────
+test_group("self-phase modulation");
+# The leading edge of a pulse (dI/dt > 0) is red-shifted by a positive n2.
+var _didt = f64_from(1000000000000000000);
+assert(f64_lt(kerr_spm_frequency_shift(N2, _didt, L8, WL8), Z) == 1, "leading edge red-shifted for n2 > 0");
+assert(f64_gt(kerr_spm_frequency_shift(N2, f64_neg(_didt), L8, WL8), Z) == 1, "trailing edge blue-shifted");
+assert(f64_gt(kerr_spm_frequency_shift(f64_neg(N2), _didt, L8, WL8), Z) == 1, "and the reverse for n2 < 0");
+assert_eq(kerr_spm_frequency_shift(N2, Z, L8, WL8), Z, "no shift where the intensity is flat");
+# The largest shift over a Gaussian pulse, sampled: I(t) = I0 exp(-t^2/T0^2).
+var T0 = _fd(1, 10000000000000);                # 100 fs
+var _best = f64_from(0);
+for (var _k = 0; _k <= 4000; _k = _k + 1) {
+    var _t = f64_mul(T0, _fd(_k, 2000));        # 0 .. 2 T0
+    var _u = f64_div(_t, T0);
+    var _dI = f64_mul(f64_mul(I8, f64_div(f64_mul(f64_from(-2), _u), T0)), f64_exp(f64_neg(_sq(_u))));
+    var _sh = f64_abs(kerr_spm_frequency_shift(N2, _dI, L8, WL8));
+    if (f64_gt(_sh, _best) == 1) { _best = _sh; }
+}
+_assert_rel(kerr_spm_max_frequency_shift(PHI, T0), _best, _fd(1, 1000000), "max over a sampled Gaussian pulse");
+# Agrawal eq. 4.1.11: 0.86 phi_max/T0.
+_assert_rel(kerr_spm_max_frequency_shift(PHI, T0), f64_div(f64_mul(_fd(86, 100), PHI), T0), _fd(3, 1000),
+  "Agrawal's 0.86 phi_max/T0");
+assert(_is_nan(kerr_spm_max_frequency_shift(PHI, Z)) == 1, "T0 = 0 refused");
+assert(_is_nan(kerr_spm_max_frequency_shift(INF, T0)) == 1, "phi = inf refused");
+assert(_is_nan(kerr_spm_frequency_shift(N2, INF, L8, WL8)) == 1, "dI/dt = inf refused");
+
+# ── The critical power for self-focusing ────────
+test_group("the Townes constant, shot from its ODE");
+# R'' + R'/r - R + R^3 = 0, R'(0) = 0, R -> 0. Returns -1 if R crosses zero (R(0) too large), 1 if
+# it turns back up (too small), and writes 2 pi int R^2 r dr (trapezoid) up to that point to out.
+fn _tw_acc(r, y, v) { return f64_add(f64_neg(f64_div(v, r)), f64_sub(y, f64_mul(y, f64_mul(y, y)))); }
+fn _tw_run(r0, h, rmax, out) {
+    var a = f64_div(f64_sub(r0, f64_mul(r0, f64_mul(r0, r0))), f64_from(4));
+    var r = h;
+    var y = f64_add(r0, f64_mul(a, f64_mul(h, h)));
+    var v = f64_mul(F64_TWO, f64_mul(a, h));
+    var hh = f64_mul(h, _fd(1, 2));
+    var h6 = f64_div(h, f64_from(6));
+    var n = f64_mul(hh, f64_mul(f64_mul(y, y), h));
+    var sgn = 0;
+    while (f64_lt(r, rmax) == 1) {
+        var k1y = v;
+        var k1v = _tw_acc(r, y, v);
+        var k2y = f64_add(v, f64_mul(hh, k1v));
+        var k2v = _tw_acc(f64_add(r, hh), f64_add(y, f64_mul(hh, k1y)), k2y);
+        var k3y = f64_add(v, f64_mul(hh, k2v));
+        var k3v = _tw_acc(f64_add(r, hh), f64_add(y, f64_mul(hh, k2y)), k3y);
+        var k4y = f64_add(v, f64_mul(h, k3v));
+        var k4v = _tw_acc(f64_add(r, h), f64_add(y, f64_mul(h, k3y)), k4y);
+        var yn = f64_add(y, f64_mul(h6, f64_add(f64_add(k1y, f64_mul(F64_TWO, f64_add(k2y, k3y))), k4y)));
+        var vn = f64_add(v, f64_mul(h6, f64_add(f64_add(k1v, f64_mul(F64_TWO, f64_add(k2v, k3v))), k4v)));
+        var rn = f64_add(r, h);
+        n = f64_add(n, f64_mul(hh, f64_add(f64_mul(f64_mul(y, y), r), f64_mul(f64_mul(yn, yn), rn))));
+        r = rn;
+        y = yn;
+        v = vn;
+        if (f64_lt(y, f64_from(0)) == 1) { sgn = -1; break; }
+        if (f64_gt(v, f64_from(0)) == 1) { sgn = 1; break; }
+    }
+    store64(out, f64_mul(F64_TAU, n));
+    return sgn;
+}
+fn _tw_norm(h) {
+    var lo = _fd(22, 10);
+    var hi = _fd(221, 100);
+    var nn = 0;
+    for (var it = 0; it < 36; it = it + 1) {
+        var mid = f64_mul(f64_add(lo, hi), _fd(1, 2));
+        if (_tw_run(mid, h, f64_from(30), &nn) == -1) { hi = mid; } else { lo = mid; }
+    }
+    _tw_run(lo, h, f64_from(30), &nn);
+    return nn;
+}
+var _r0lo = _fd(22, 10);
+var _r0hi = _fd(221, 100);
+var _tmp = 0;
+for (var _it = 0; _it < 36; _it = _it + 1) {
+    var _mid = f64_mul(f64_add(_r0lo, _r0hi), HALF);
+    if (_tw_run(_mid, _fd(1, 1000), f64_from(30), &_tmp) == -1) { _r0hi = _mid; } else { _r0lo = _mid; }
+}
+_assert_near(_r0lo, _fd(2206200865, 1000000000), _fd(1, 100000000), "R(0) = 2.2062009 (Weinstein)");
+var _n1 = _tw_norm(_fd(1, 1000));
+var _n2 = _tw_norm(_fd(1, 2000));
+var NC = f64_add(_n2, f64_div(f64_sub(_n2, _n1), f64_from(3)));    # Richardson, O(h^2)
+_assert_rel(NC, _fd(1170089652, 100000000), _fd(1, 100000000), "N_c = 11.70089652, shot here");
+
+test_group("kerr_critical_power");
+var PCR = kerr_critical_power(N0, N2, WL8);
+var _lam2 = _sq(WL8);
+_assert_rel(PCR, f64_div(f64_mul(NC, _lam2), f64_mul(f64_mul(f64_from(8), _sq(F64_PI)), f64_mul(N0, N2))),
+  _fd(1, 10000000), "N_c lambda^2/(8 pi^2 n0 n2), with the N_c shot above");
+# The literature's forms: Townes 1.8623 lambda^2/(4 pi n0 n2) (four figures), and Fibich & Gaeta's
+# 1.8962 for a collimated Gaussian beam, "about 2%" above it (Fibich & Gavish 2008).
+var _fg = f64_div(_lam2, f64_mul(f64_mul(f64_from(4), F64_PI), f64_mul(N0, N2)));
+_assert_rel(PCR, f64_mul(_fd(18623, 10000), _fg), _fd(1, 20000), "Townes: 1.8623 lambda^2/(4 pi n0 n2)");
+var PCG = kerr_critical_power_gaussian(N0, N2, WL8);
+_assert_rel(PCG, f64_mul(_fd(18962, 10000), _fg), _fd(1, 1000000000000000), "Gaussian: 1.8962 lambda^2/(4 pi n0 n2)");
+_assert_rel(f64_div(PCG, PCR), f64_div(_fd(18962, 10000), f64_div(NC, F64_TAU)), _fd(1, 10000000),
+  "P_G/P_T = 1.8962 2 pi/N_c");
+assert((f64_gt(f64_div(PCG, PCR), _fd(1015, 1000)) & f64_lt(f64_div(PCG, PCR), _fd(1025, 1000))) == 1,
+  "a Gaussian beam needs about 2% more than the Townes power");
+# Marburger's 3.77 lambda^2/(8 pi n0 n2), which older texts quote, is 0.6% below Fibich & Gaeta's.
+_assert_rel(f64_mul(_fd(377, 200), _fg), f64_mul(PCG, _fd(9941, 10000)), _fd(1, 10000),
+  "Marburger's 3.77 is 0.6% lower");
+# Fused silica at 800 nm, n2 = 3.2e-20 m^2/W: 2.044 MW (computed outside this code).
+_assert_rel(PCR, f64_from(2044049), _fd(1, 1000000), "fused silica, 800 nm: 2.044 MW");
+_assert_rel(kerr_critical_power(N0, N2, f64_mul(WL8, F64_TWO)), f64_mul(PCR, f64_from(4)), _fd(1, 1000000000000000),
+  "lambda^2");
+assert(_is_nan(kerr_critical_power(N0, f64_neg(N2), WL8)) == 1, "n2 < 0: no self-focusing, NaN");
+assert(_is_nan(kerr_critical_power(N0, Z, WL8)) == 1, "n2 = 0: NaN");
+assert(_is_nan(kerr_critical_power(Z, N2, WL8)) == 1, "n0 = 0 refused");
+assert(_is_nan(kerr_critical_power(N0, N2, Z)) == 1, "lambda = 0 refused");
+assert(_is_nan(kerr_critical_power_gaussian(N0, f64_neg(N2), WL8)) == 1, "Gaussian, n2 < 0: NaN");
+assert(_is_nan(kerr_critical_power_gaussian(N0, N2, INF)) == 1, "Gaussian, lambda = inf refused");
+
+var r = assert_summary();

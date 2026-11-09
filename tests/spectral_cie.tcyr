@@ -569,4 +569,69 @@ assert(alloc_used() - _cu3 <= sizeof(Spd) + 648,
   "a warm source's band similarity: the Planckian reference is on the stack");
 assert_eq(Rgb_r(_x1), Rgb_r(_warm), "xyz_to_srgb: same value as the first call");
 assert_eq(Rgb_g(_x2), Rgb_g(_warm2), "spd_to_srgb: same value as the first call");
+test_group("2.15.2 the CRI fast path's alignment test is exact");
+# _cri_tcs_xyz reads the 81 samples directly only when the SPD is 81 samples from exactly 380 nm
+# every exactly 5 nm; otherwise it interpolates with spd_at. 2.15.2 rewrote the two compares
+# from `== f64_from(380)` / `== f64_from(5)` to the bit patterns, because cycc warned on the old
+# form in every consumer's compile. These pin that the test is still EXACT. Each misaligned SPD
+# carries a single non-zero sample placed where one ulp of misalignment moves the interpolated
+# value, so the two paths give different X and a tolerant compare would be caught.
+var _al_cmf = _cie1931();
+# X as the interpolating path forms it: sum of (spd_at * tcs) * cmf_x, times 5.
+fn _al_interp_x(spd) {
+    var x = f64_from(0);
+    for (var k = 0; k < 81; k = k + 1) {
+        var p = f64_mul(spd_at(spd, f64_from(380 + k * 5)), _cri_tcs_at(3, k));
+        x = f64_add(x, f64_mul(p, _cmf_x(_al_cmf, k)));
+    }
+    return f64_mul(x, f64_from(5));
+}
+# X as the fast path forms it: the stored samples, read directly.
+fn _al_direct_x(vals) {
+    var x = f64_from(0);
+    for (var k = 0; k < 81; k = k + 1) {
+        var p = f64_mul(load64(vals + k * 8), _cri_tcs_at(3, k));
+        x = f64_add(x, f64_mul(p, _cmf_x(_al_cmf, k)));
+    }
+    return f64_mul(x, f64_from(5));
+}
+# Values zero except sample `at`, which is 1.
+fn _al_delta(at) {
+    var v = alloc(81 * 8);
+    if (v == 0) { return 0; }
+    for (var k = 0; k < 81; k = k + 1) { store64(v + k * 8, f64_from(0)); }
+    store64(v + at * 8, F64_ONE);
+    return v;
+}
+var _al_ramp = alloc(81 * 8);
+for (var _al_k = 0; _al_k < 81; _al_k = _al_k + 1) {
+    store64(_al_ramp + _al_k * 8, f64_add(F64_ONE, f64_div(f64_from(_al_k), f64_from(81))));
+}
+var _al_spd = spd_new(f64_from(380), f64_from(5), _al_ramp, 81);
+assert_eq(Xyz_x(_cri_tcs_xyz(_al_spd, 3)), _al_direct_x(_al_ramp),
+  "aligned SPD: the fast path reads the samples");
+assert_eq(_al_direct_x(_al_ramp), _al_interp_x(_al_spd),
+  "aligned SPD: and that equals the interpolated sum, to the bit");
+# start = 380 nm + 1 ulp, the sample at k = 0: 380 nm now lies before the SPD and reads 0, and
+# only 1.1e-14 of the sample reaches 385 nm.
+var _al_v0 = _al_delta(0);
+var _al_up = spd_new(0x4077C00000000001, f64_from(5), _al_v0, 81);
+assert_eq(Xyz_x(_cri_tcs_xyz(_al_up, 3)), _al_interp_x(_al_up), "start + 1 ulp: interpolated");
+assert_eq(spd_at(_al_up, f64_from(380)), f64_from(0), "start + 1 ulp: 380 nm reads 0");
+assert(f64_lt(_al_interp_x(_al_up), f64_div(_al_direct_x(_al_v0), f64_from(1000000))) == 1,
+  "start + 1 ulp: the interpolated X is a millionth of the fast path's");
+# start = 380 nm - 1 ulp, the sample at k = 1: 385 nm falls 1.1e-14 of a step past it.
+var _al_v1 = _al_delta(1);
+var _al_dn = spd_new(0x4077BFFFFFFFFFFF, f64_from(5), _al_v1, 81);
+assert_eq(Xyz_x(_cri_tcs_xyz(_al_dn, 3)), _al_interp_x(_al_dn), "start - 1 ulp: interpolated");
+assert_neq(_al_interp_x(_al_dn), _al_direct_x(_al_v1), "start - 1 ulp: and the two paths differ");
+# step = 5 nm + 1 ulp, the sample at k = 80: 780 nm falls 1.4e-14 of a step before it.
+var _al_v80 = _al_delta(80);
+var _al_st = spd_new(f64_from(380), 0x4014000000000001, _al_v80, 81);
+assert_eq(Xyz_x(_cri_tcs_xyz(_al_st, 3)), _al_interp_x(_al_st), "step + 1 ulp: interpolated");
+assert_neq(_al_interp_x(_al_st), _al_direct_x(_al_v80), "step + 1 ulp: and the two paths differ");
+# 80 samples never take the fast path (it reads exactly 81): 780 nm lies past the end.
+var _al_80 = spd_new(f64_from(380), f64_from(5), _al_v80, 80);
+assert_eq(Xyz_x(_cri_tcs_xyz(_al_80, 3)), f64_from(0), "80 samples: interpolated, 780 nm reads 0");
+
 var r = assert_summary();

@@ -1,7 +1,8 @@
 # AI-bundle consumer link check — the one gate nothing else covers.
 #
-# ⚠ WHAT THIS EXISTS TO CATCH, AND WHY THE OTHER GATES CANNOT. prakash ships two
-# bundles. The core one is covered end to end: `examples/*.cyr` include
+# ⚠ WHAT THIS EXISTS TO CATCH, AND WHY THE OTHER GATES CANNOT. prakash ships three
+# bundles (two until 2.15.2; the fft bundle's link is checked by
+# scripts/check-consumer-link.sh, with and without hisab). The core one is covered end to end: `examples/*.cyr` include
 # `dist/prakash.cyr` and CI RUNS them, failing on a non-zero exit. The AI bundle
 # had no equivalent. CI regenerates `dist/prakash-ai.cyr` and diffs it for drift
 # — which proves the bundler is deterministic, not that the result LINKS — and
@@ -64,9 +65,20 @@ assert(_rgb != 0, "bundled wavelength_to_rgb returns a handle");
 assert(f64_gt(Rgb_g(_rgb), Rgb_b(_rgb)) == 1,
   "550nm is green-dominant through the bundle");
 
-# And an FFT-backed path, which reaches hisab through the bundle's own include
-# order — the dependency 2.3.0's Result migration moved.
-var _psf = psf_diffraction_limited(8, f64_from(100));
-assert(_psf != 0, "bundled psf_diffraction_limited returns a pattern");
+# And a wave_pattern grid. Through 2.15.1 this was psf_diffraction_limited, an FFT-backed path
+# that reached hisab through the bundle's include order. 2.15.2 moved the four FFT entry points
+# to dist/prakash-fft.cyr, so the ai bundle, like the core, references nothing it does not ship;
+# scripts/check-consumer-link.sh asserts it names no num_fft and links the fft bundle with hisab.
+var _src = point_source_array_new(2);
+assert(point_source_set(_src, 0, f64_from(-1), f64_from(0), F64_ONE, f64_from(0)) == PK_ERR_NONE,
+  "bundled point_source_set");
+assert(point_source_set(_src, 1, F64_ONE, f64_from(0), F64_ONE, f64_from(0)) == PK_ERR_NONE,
+  "bundled point_source_set, second source");
+var _ip = interference_pattern(_src, 2, f64_div(f64_from(1), f64_from(2)), f64_from(100),
+  f64_from(-10), f64_from(10), f64_from(0), f64_from(0), 21, 1);
+assert(_ip != 0, "bundled interference_pattern returns a pattern");
+# Two equal in-phase sources: the centre of the symmetric line is a bright fringe.
+assert(f64_eq(pattern2d_get(_ip, 10, 0), pattern2d_max_intensity(_ip)) == 1,
+  "two in-phase sources: the brightest point is on the axis");
 
 var r = assert_summary();

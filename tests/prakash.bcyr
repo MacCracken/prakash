@@ -30,10 +30,15 @@ include "src/wave_diffraction.cyr"
 include "src/wave_doe.cyr"
 include "src/wave_zernike.cyr"
 include "src/wave_pattern.cyr"
+include "src/wave_pattern_fft.cyr"
 # 2.6.0: Gaussian beam optics.
 include "src/wave_beam.cyr"
 # 2.13.0: vectorial focusing.
 include "src/wave_focus.cyr"
+# 2.15.2: nonlinear optics, negative-index media, the CIE 2006 observer.
+include "src/wave_nonlinear.cyr"
+include "src/wave_nim.cyr"
+include "src/spectral_cie2006.cyr"
 include "src/pbr_core.cyr"
 include "src/pbr_advanced.cyr"
 include "src/lens.cyr"
@@ -366,6 +371,70 @@ fn b_fluor_donaldson() {
 fn b_fluor_apply() {
     var e = 0;
     var r = fluor_donaldson_apply(_flu_mat, _flu_d65, &e);
+    return 0;
+}
+# 2.15.2: SHG at phase mismatch, the B-integral of a three-element path, the Townes power.
+var _nl_n2 = 0;
+var _nl_i = 0;
+var _nl_l = 0;
+# SHG efficiency of a 1 cm crystal at a phase mismatch.
+fn b_shg_efficiency() {
+    var r = shg_efficiency(_bf(3, 1000000000000), _bf(183, 100), _bf(1889, 1000), _bf(1064, 1000000000), _bf(1, 100),
+      f64_from(1000000000), f64_from(300000));
+    return 0;
+}
+# The B-integral of a three-element path.
+fn b_kerr_b_integral() {
+    var e = 0;
+    var r = kerr_b_integral(_nl_n2, _nl_i, _nl_l, 3, _bf(8, 10000000), &e);
+    return 0;
+}
+# The Townes critical power of fused silica at 800 nm.
+fn b_kerr_critical_power() {
+    var r = kerr_critical_power(_bf(145, 100), _bf(32, 1000000000), _bf(8, 10000000));
+    return 0;
+}
+# 2.15.2: the index of a lossy double-negative medium, its Fresnel coefficients at 0.4 rad, the
+# slab and the lossy lens at an evanescent kx.
+var _nim_out = 0;
+var _nim_fr = 0;
+# The complex index of a lossy double-negative medium.
+fn b_nim_index() {
+    var r = nim_index(_bf(-13, 10), _bf(1, 100), _bf(-8, 10), _bf(2, 100), _nim_out);
+    return 0;
+}
+# Fresnel coefficients from vacuum into that medium at 0.4 rad.
+fn b_nim_fresnel() {
+    var r = nim_fresnel(F64_ONE, F64_ONE, _bf(-13, 10), _bf(1, 100), _bf(-8, 10), _bf(2, 100), _bf(4, 10), _nim_fr);
+    return 0;
+}
+# Its slab at an evanescent kx, TM.
+fn b_nim_slab() {
+    var r = nim_slab(_bf(-13, 10), _bf(1, 100), _bf(-8, 10), _bf(2, 100), _bf(27, 10), _bf(15, 10), NIM_TM, _nim_out);
+    return 0;
+}
+# The lossy Veselago-Pendry lens transfer at kx = 5 k0.
+fn b_pendry_lens() {
+    var m1 = f64_neg(F64_ONE);
+    var r = pendry_lens_transfer(m1, _bf(1, 1000), m1, _bf(1, 1000), f64_from(5), F64_TWO, NIM_TM, _nim_out);
+    return 0;
+}
+# 2.15.2: a CIE 2006 observer (its six normalizations over 441 rows), one lookup, one 2015 XYZ.
+var _c06_obs = 0;
+# A CIE 2006 observer, 4 deg at age 50: six normalizations over 441 rows.
+fn b_cie2006_new() {
+    var e = 0;
+    var r = cie2006_new(f64_from(4), f64_from(50), &e);
+    return 0;
+}
+# One energy-fundamental lookup between whole nanometres (the 2-degree standard observer: its table).
+fn b_cie2006_lms() {
+    var r = cie2006_lms(_c06_obs, _bf(5555, 10), CIE2006_ENERGY, _nim_out);
+    return 0;
+}
+# One CIE 2015 2-degree XYZ lookup.
+fn b_cie2006_xyz() {
+    var r = cie2006_xyz_cmf(_bf(5555, 10), f64_from(2), _nim_out);
     return 0;
 }
 # Forster's overlap integral over a 401-sample donor.
@@ -1058,6 +1127,28 @@ fn main() {
     bench("fluor/peak_nm", &b_fluor_peak, 200000);
     bench("fluor/donaldson_81", &b_fluor_donaldson, 500);
     bench("fluor/donaldson_apply_81", &b_fluor_apply, 5000);
+    _nl_n2 = alloc(24);
+    _nl_i = alloc(24);
+    _nl_l = alloc(24);
+    for (var _k = 0; _k < 3; _k = _k + 1) {
+        store64(_nl_n2 + _k * 8, _bf(32, 1000000000));
+        store64(_nl_i + _k * 8, f64_from(100000000000));
+        store64(_nl_l + _k * 8, _bf(1, 1000));
+    }
+    _nim_out = alloc(48);
+    _nim_fr = alloc(sizeof(NimFresnel));
+    var _ce = 0;
+    _c06_obs = cie2006_new(f64_from(2), f64_from(32), &_ce);
+    bench("nonlinear/shg_efficiency", &b_shg_efficiency, 1000000);
+    bench("nonlinear/kerr_b_integral_3", &b_kerr_b_integral, 1000000);
+    bench("nonlinear/kerr_critical_power", &b_kerr_critical_power, 1000000);
+    bench("nim/index", &b_nim_index, 1000000);
+    bench("nim/fresnel", &b_nim_fresnel, 500000);
+    bench("nim/slab_evanescent", &b_nim_slab, 500000);
+    bench("nim/pendry_lossy_lens", &b_pendry_lens, 500000);
+    bench("cie2006/new", &b_cie2006_new, 2000);
+    bench("cie2006/lms", &b_cie2006_lms, 200000);
+    bench("cie2006/xyz_cmf", &b_cie2006_xyz, 200000);
     bench("fret/overlap_401", &b_fret_overlap, 20000);
     bench("wave/fabry_perot_etalon", &b_fabry_perot_etalon, 200000);
     bench("wave/fabry_perot_long_cavity", &b_fabry_perot_long_cavity, 200000);

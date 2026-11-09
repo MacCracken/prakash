@@ -4,6 +4,7 @@
 include "src/error.cyr"
 include "lib/hisab.cyr"
 include "src/wave_pattern.cyr"
+include "src/wave_pattern_fft.cyr"
 
 fn _fd(num, den) { return f64_div(f64_from(num), f64_from(den)); }
 fn _near(a, b, tol) { return f64_lt(f64_abs(f64_sub(a, b)), tol); }

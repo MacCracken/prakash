@@ -1,0 +1,304 @@
+# wave_nonlinear.cyr -- nonlinear optics: second-harmonic generation and the optical Kerr effect
+# Usage: bundled after wave_focus; self-contained (requires error.cyr only)
+#
+# New in 2.15.2 (the roadmap's 2.16.0 item), and NOT a port: the Rust 1.x crate was linear
+# throughout. Two effects of a medium's response growing with the field:
+# - SECOND-HARMONIC GENERATION. A chi(2) medium driven at w radiates at 2w. The harmonic grows
+#   as L^2 only while the driving polarization and the harmonic stay in phase; with a wavevector
+#   mismatch dk it oscillates with period 2 pi/dk instead (Armstrong, Bloembergen, Ducuing &
+#   Pershan, Phys. Rev. 127, 1918 (1962); Boyd, "Nonlinear Optics", 3rd ed. (2008), ch. 2).
+#   Quasi-phase-matching reverses the sign of d every coherence length to undo the
+#   slip (Fejer, Magel, Jundt & Byer, IEEE J. Quantum Electron. 28, 2631 (1992)).
+# - THE OPTICAL KERR EFFECT. A chi(3) medium's index grows with intensity, n = n0 + n2 I (Boyd
+#   section 4.1). Along a path the extra phase is the B-integral; in time it is self-phase
+#   modulation, which chirps a pulse (Agrawal, "Nonlinear Fiber Optics", 5th ed. (2013), ch. 4);
+#   across a beam it is a lens, and above a critical power the beam collapses (Chiao, Garmire &
+#   Townes, Phys. Rev. Lett. 13, 479 (1964); Fibich & Gaeta, Opt. Lett. 25, 335 (2000)).
+#
+# CONVENTIONS — read these before comparing a value against another source:
+# - SI throughout: wavelengths and lengths in m, intensity in W/m^2, d_eff in m/V, chi(3) in
+#   m^2/V^2, n2 in m^2/W, power in W, time in s, angular frequency in rad/s. A wavelength is
+#   the FUNDAMENTAL's, in vacuum.
+# - dk = k(2w) - 2 k(w) = 4 pi (n(2w) - n(w))/lambda. Its sign is the physics: positive in a
+#   normally dispersive medium, where the harmonic sees the higher index.
+# - The COHERENCE LENGTH is l_c = pi/|dk| = lambda/(4 |n(2w) - n(w)|), the length over which the
+#   harmonic's phase slips by pi against its drive, so its power first peaks there. This is
+#   Fejer et al.'s definition, and its first-order quasi-phase-matching period is 2 l_c. Boyd
+#   quotes 2/dk and some texts 2 pi/dk under the same name: they differ by 2/pi and 2.
+# - Plane waves and an undepleted pump. The harmonic intensity is
+#     I(2w) = 8 pi^2 d_eff^2 L^2 I(w)^2 sinc^2(dk L/2)/(eps0 c n(w)^2 n(2w) lambda^2),
+#   sinc(x) = sin(x)/x, from the coupled-amplitude equation for the harmonic,
+#   dA2/dz = (i w2 d_eff/(n2 c)) A1^2 e^(i dk z), with I = 2 n eps0 c |A|^2 (Boyd ch. 2, in SI;
+#   the degeneracy of SHG gives d_eff, not the 2 d_eff of sum-frequency generation). Its ratio
+#   to I(w) is the efficiency. It is only the first term of the pump's depletion and grows
+#   without bound: at phase matching the depleted solution is tanh^2 of its square root (Boyd
+#   ch. 2), which it overstates by a fraction 2/3 of the efficiency itself, so it is right to 1%
+#   at an efficiency of 1.5%.
+# - eps0 is CODATA 2018, 8.8541878128e-12 F/m, and c is exact.
+# - n2 is the intensity coefficient, n = n0 + n2 I. Boyd's eq. 4.1.19 relates it to the
+#   susceptibility of a linearly polarized field, n2 = 3 chi(3)/(4 n0^2 eps0 c).
+# - The Kerr phase is phi = (2 pi/lambda) n2 I L, a delay: positive for n2 > 0. The
+#   instantaneous frequency of a pulse is the carrier's minus d(phi)/dt, so a positive n2
+#   red-shifts the leading edge (dI/dt > 0) and blue-shifts the trailing one.
+# - Self-focusing powers are for a beam of circular cross section. The Townes power is the
+#   threshold for collapse, the power of the Townes soliton: N_c lambda^2/(8 pi^2 n0 n2), with
+#   N_c = 11.70089652 the norm of the ground state of Laplacian(R) - R + R^3 = 0 (Weinstein,
+#   Commun. Math. Phys. 87, 567 (1983)), 1.8623 lambda^2/(4 pi n0 n2). A collimated Gaussian
+#   beam carries power into its wings and needs more: 1.8962 lambda^2/(4 pi n0 n2), Fibich &
+#   Gaeta's value, 1.8% above. The 3.77 lambda^2/(8 pi n0 n2) of older texts is Marburger's
+#   (Prog. Quantum Electron. 4, 35 (1975)), 0.6% lower.
+#   ⛔ 2.15.2's review: the first cut used Marburger's 3.77 and credited it to Fibich & Gaeta.
+
+var _NL_EPS0_C = 0x3F65BEB8340D44AF;   # eps0 c = 1/Z0, 2.65441872799295586e-3 S (CODATA 2018 eps0)
+var _NL_8PI2   = 0x4053BD3CC9BE45DE;   # 8 pi^2
+var _NL_4PI    = 0x402921FB54442D18;   # 4 pi
+var _NL_TOWNES = 0x3FC2F801E5E3F353;   # N_c/(8 pi^2) = 0.14819358563536387, N_c = 11.70089652
+var _NL_GAUSS  = 0x3FC3508556E312EB;   # 1.8962/(4 pi) = 0.15089480154542597, Fibich & Gaeta's Gaussian beam
+var _NL_SPM_G  = 0x3FEB72CD3F331398;   # sqrt(2) e^(-1/2) = 0.85776388496070680: max |dI/dt| T0/I0 of exp(-t^2/T0^2)
+var _NL_2_PI   = 0x3FE45F306DC9C883;   # 2/pi
+var _NL_MAX_N  = 268435456;            # elements in a B-integral path: 2^31 bytes of f64
+
+# 1 if x is finite (not NaN, not +-inf).
+fn _nl_finite(x) {
+    if ((x & _PRK_ABS) >= _PRK_INF) { return 0; }
+    return 1;
+}
+
+# 1 if x is finite and strictly positive. f64_gt is false for NaN.
+fn _nl_pos(x) {
+    if (f64_gt(x, 0) == 0) { return 0; }
+    if (x == _PRK_INF) { return 0; }
+    return 1;
+}
+
+# 1 if x is finite and not negative.
+fn _nl_nonneg(x) {
+    if (_nl_finite(x) == 0) { return 0; }
+    if (f64_lt(x, 0) == 1) { return 0; }
+    return 1;
+}
+
+# x, with -0 made +0.
+fn _nl_pz(x) {
+    if ((x & _PRK_ABS) == 0) { return 0; }
+    return x;
+}
+
+# sin(pi x) for finite x >= 0, exactly 0 at every integer x: x is reduced mod 2 by a floor, which is
+# exact, and the half period folded about 1/2, so sin(pi) is not the 1.2e-16 of f64_sin(F64_PI).
+fn _nl_sinpi(x) {
+    var r = f64_sub(x, f64_mul(F64_TWO, f64_floor(f64_mul(x, f64_div(F64_ONE, F64_TWO)))));
+    var sign = F64_ONE;
+    if (f64_ge(r, F64_ONE) == 1) {
+        r = f64_sub(r, F64_ONE);
+        sign = f64_neg(F64_ONE);
+    }
+    if ((r & _PRK_ABS) == 0) { return 0; }
+    if (f64_gt(r, f64_div(F64_ONE, F64_TWO)) == 1) { r = f64_sub(F64_ONE, r); }
+    return f64_mul(sign, _prk_sin(f64_mul(F64_PI, r)));
+}
+
+# ── Second-harmonic generation ────────
+
+# The wavevector mismatch of collinear second-harmonic generation, dk = k(2w) - 2 k(w) =
+# 4 pi (n_sh - n_fund)/lambda, in rad per metre for lambda in metres. n_fund and n_sh are the
+# indices the fundamental and the harmonic see (for a birefringent crystal, in their own
+# polarizations), and lambda is the fundamental's vacuum wavelength. NaN unless both indices and
+# the wavelength are finite and > 0.
+#must_use
+fn shg_phase_mismatch(n_fund, n_sh, wavelength) {
+    if ((_nl_pos(n_fund) & _nl_pos(n_sh) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    return _nl_pz(f64_div(f64_mul(_NL_4PI, f64_sub(n_sh, n_fund)), wavelength));
+}
+
+# The coherence length l_c = pi/|dk| = lambda/(4 |n_sh - n_fund|): the harmonic's power first
+# peaks there, and falls back to zero at 2 l_c. +inf when the indices are equal, which is phase
+# matching. NaN unless both indices and the wavelength are finite and > 0.
+#must_use
+fn shg_coherence_length(n_fund, n_sh, wavelength) {
+    if ((_nl_pos(n_fund) & _nl_pos(n_sh) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    var dn = f64_abs(f64_sub(n_sh, n_fund));
+    if ((dn & _PRK_ABS) == 0) { return _PRK_INF; }
+    return f64_div(wavelength, f64_mul(f64_from(4), dn));
+}
+
+# The first-order quasi-phase-matching period, 2 l_c = 2 pi/|dk| = lambda/(2 |n_sh - n_fund|):
+# the period of a grating whose wavevector 2 pi/period cancels dk. Order m uses m times it. +inf
+# when the indices are equal. NaN unless both indices and the wavelength are finite and > 0.
+#must_use
+fn shg_qpm_period(n_fund, n_sh, wavelength) {
+    if ((_nl_pos(n_fund) & _nl_pos(n_sh) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    var dn = f64_abs(f64_sub(n_sh, n_fund));
+    if ((dn & _PRK_ABS) == 0) { return _PRK_INF; }
+    return f64_div(wavelength, f64_mul(F64_TWO, dn));
+}
+
+# The effective coefficient of quasi-phase-matching in order m with duty cycle D, the fraction
+# of each period with d of one sign: d_m = (2/(m pi)) sin(m pi D) d (Fejer et al. 1992, eq. 13).
+# 2d/pi in first order at 50% duty; even orders vanish at 50%. NaN unless d is finite, m >= 1 and
+# D is in [0, 1].
+#must_use
+fn shg_qpm_d_eff(d, order, duty) {
+    if (_nl_finite(d) == 0) { return _PRK_NAN; }
+    if (order < 1) { return _PRK_NAN; }
+    if (_nl_nonneg(duty) == 0) { return _PRK_NAN; }
+    if (f64_gt(duty, F64_ONE) == 1) { return _PRK_NAN; }
+    var m = f64_from(order);
+    var s = _nl_sinpi(f64_mul(m, duty));
+    return _nl_pz(f64_mul(f64_div(f64_mul(_NL_2_PI, s), m), d));
+}
+
+# The phase-matching factor sinc^2(dk L/2), sinc(x) = sin(x)/x: 1 at dk = 0, zero at
+# dk L = 2 pi m, and 1/2 at |dk L/2| = 1.39156. From |dk L/2| = 2^63, where a double no longer
+# names a phase, it is 0: the factor lies in [0, 1/x^2] and 1/x^2 < 1.2e-38 there, so 0 is the
+# answer to that accuracy whatever the phase. NaN unless dk is finite and L is finite and >= 0.
+#must_use
+fn shg_phase_matching_factor(dk, length) {
+    if ((_nl_finite(dk) & _nl_nonneg(length)) == 0) { return _PRK_NAN; }
+    var x = f64_mul(f64_mul(dk, length), f64_div(F64_ONE, F64_TWO));
+    if ((x & _PRK_ABS) == 0) { return F64_ONE; }
+    if (f64_ge(f64_abs(x), _PRK_TRIG_LIMIT) == 1) { return 0; }
+    var s = f64_div(_prk_sin(x), x);
+    return f64_mul(s, s);
+}
+
+# The plane-wave, undepleted-pump conversion efficiency I(2w)/I(w) of a crystal of length L:
+#   8 pi^2 d_eff^2 L^2 I sinc^2(dk L/2)/(eps0 c n_fund^2 n_sh lambda^2)
+# (see the header). dk is taken as given, so it may carry a quasi-phase-matching grating's
+# wavevector (dk - 2 pi m/period in order m, with d_eff from shg_qpm_d_eff) or an angle-tuning
+# offset; it is 0 at phase matching. Valid while the result is small, since the pump's depletion is ignored.
+# NaN unless d_eff and dk are finite, the indices and wavelength finite and > 0, and L and I
+# finite and >= 0.
+#must_use
+fn shg_efficiency(d_eff, n_fund, n_sh, wavelength, length, intensity, dk) {
+    _prk_trace("shg_efficiency");
+    if (_nl_finite(d_eff) == 0) { return _PRK_NAN; }
+    if ((_nl_pos(n_fund) & _nl_pos(n_sh) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    if ((_nl_nonneg(length) & _nl_nonneg(intensity)) == 0) { return _PRK_NAN; }
+    var f = shg_phase_matching_factor(dk, length);
+    if (_nl_finite(f) == 0) { return _PRK_NAN; }
+    # A zero factor is an exact zero, not 0 times an overflow.
+    if ((((d_eff & _PRK_ABS) == 0) | ((length & _PRK_ABS) == 0) | ((intensity & _PRK_ABS) == 0)) == 1) { return 0; }
+    if ((f & _PRK_ABS) == 0) { return 0; }
+    var dl = f64_mul(d_eff, length);
+    var num = f64_mul(f64_mul(f64_mul(_NL_8PI2, f64_mul(dl, dl)), intensity), f);
+    var den = f64_mul(f64_mul(_NL_EPS0_C, f64_mul(n_fund, n_fund)),
+      f64_mul(n_sh, f64_mul(wavelength, wavelength)));
+    return _nl_pz(f64_div(num, den));
+}
+
+# ── The optical Kerr effect ────────
+
+# k0 ((n2 I) L), the term of kerr_phase and of each element of kerr_b_integral, so one element gives
+# kerr_phase to the bit. A zero factor gives +0 at once: a product of the other two can overflow,
+# and 0 times inf would be a NaN for a phase that is exactly 0.
+fn _nl_kerr_term(n2, intensity, length, k0) {
+    if ((((n2 & _PRK_ABS) == 0) | ((intensity & _PRK_ABS) == 0) | ((length & _PRK_ABS) == 0)) == 1) { return 0; }
+    return _nl_pz(f64_mul(k0, f64_mul(f64_mul(n2, intensity), length)));
+}
+
+# The intensity-dependent index n0 + n2 I. NaN unless n0 is finite and > 0, n2 finite, and I
+# finite and >= 0. n2 may be negative (a self-defocusing medium).
+#must_use
+fn kerr_index(n0, n2, intensity) {
+    if ((_nl_pos(n0) & _nl_finite(n2) & _nl_nonneg(intensity)) == 0) { return _PRK_NAN; }
+    return f64_add(n0, f64_mul(n2, intensity));
+}
+
+# n2 from a chi(3) for a linearly polarized field: 3 chi3/(4 n0^2 eps0 c) (Boyd eq. 4.1.19), in
+# m^2/W for chi3 in m^2/V^2. NaN unless chi3 is finite and n0 finite and > 0.
+#must_use
+fn kerr_n2_from_chi3(chi3, n0) {
+    if ((_nl_finite(chi3) & _nl_pos(n0)) == 0) { return _PRK_NAN; }
+    var den = f64_mul(f64_mul(f64_from(4), f64_mul(n0, n0)), _NL_EPS0_C);
+    return _nl_pz(f64_div(f64_mul(f64_from(3), chi3), den));
+}
+
+# The Kerr phase (2 pi/lambda) n2 I L of a length L at intensity I: the self-phase modulation
+# of a wave through a uniform medium, and its B-integral. Positive for n2 > 0. NaN unless n2 is
+# finite, I and L finite and >= 0, and lambda finite and > 0.
+#must_use
+fn kerr_phase(n2, intensity, length, wavelength) {
+    if ((_nl_finite(n2) & _nl_nonneg(intensity) & _nl_nonneg(length)) == 0) { return _PRK_NAN; }
+    if (_nl_pos(wavelength) == 0) { return _PRK_NAN; }
+    return _nl_kerr_term(n2, intensity, length, f64_div(F64_TAU, wavelength));
+}
+
+# The B-integral of a path of `count` elements, (2 pi/lambda) sum n2_j I_j L_j: element j has
+# Kerr coefficient n2[j], intensity I[j] and length L[j] (three arrays of count f64 each). It is
+# the nonlinear phase a laser chain accumulates; a B above 3 to 5 is where small-scale
+# self-focusing breaks a beam up. NaN with PK_ERR_INVALID_PARAMETER for a null array, a count
+# outside [1, 2^28], any element kerr_phase refuses, or a sum past the double range;
+# PK_ERR_WAVELENGTH_RANGE for a wavelength that is not finite and > 0.
+#must_use
+fn kerr_b_integral(n2, intensity, length, count, wavelength, err_out) {
+    store64(err_out, PK_ERR_NONE);
+    if ((n2 == 0) | (intensity == 0) | (length == 0)) {
+        store64(err_out, PK_ERR_INVALID_PARAMETER);
+        return _PRK_NAN;
+    }
+    if ((count < 1) | (count > _NL_MAX_N)) {
+        store64(err_out, PK_ERR_INVALID_PARAMETER);
+        return _PRK_NAN;
+    }
+    if (_nl_pos(wavelength) == 0) {
+        store64(err_out, PK_ERR_WAVELENGTH_RANGE);
+        return _PRK_NAN;
+    }
+    # Each element's whole term is summed, k0 included, so a one-element path is kerr_phase.
+    var k0 = f64_div(F64_TAU, wavelength);
+    var sum = f64_from(0);
+    for (var j = 0; j < count; j = j + 1) {
+        var a = load64(n2 + j * 8);
+        var i = load64(intensity + j * 8);
+        var l = load64(length + j * 8);
+        if ((_nl_finite(a) & _nl_nonneg(i) & _nl_nonneg(l)) == 0) {
+            store64(err_out, PK_ERR_INVALID_PARAMETER);
+            return _PRK_NAN;
+        }
+        sum = f64_add(sum, _nl_kerr_term(a, i, l, k0));
+    }
+    # A sum past the double range (inf, or inf - inf) is no phase.
+    if (_nl_finite(sum) == 0) {
+        store64(err_out, PK_ERR_INVALID_PARAMETER);
+        return _PRK_NAN;
+    }
+    return _nl_pz(sum);
+}
+
+# The instantaneous frequency shift of self-phase modulation, -(2 pi/lambda) n2 L dI/dt, in rad/s
+# for dI/dt in W/(m^2 s): the leading edge of a pulse (dI/dt > 0) is red-shifted when n2 > 0. NaN
+# unless n2 and dI/dt are finite, L finite and >= 0, and lambda finite and > 0.
+#must_use
+fn kerr_spm_frequency_shift(n2, didt, length, wavelength) {
+    if ((_nl_finite(n2) & _nl_finite(didt) & _nl_nonneg(length)) == 0) { return _PRK_NAN; }
+    if (_nl_pos(wavelength) == 0) { return _PRK_NAN; }
+    return _nl_pz(f64_neg(_nl_kerr_term(n2, didt, length, f64_div(F64_TAU, wavelength))));
+}
+
+# The largest SPM frequency shift of a Gaussian pulse I0 exp(-t^2/T0^2) whose peak Kerr phase is
+# phi_max: sqrt(2) e^(-1/2) phi_max/T0 = 0.8578 phi_max/T0, at t = -+T0/sqrt(2) (Agrawal eq.
+# 4.1.11, "0.86"). T0 is the 1/e half-width of the intensity, 0.6006 of its FWHM. NaN unless
+# phi_max is finite and T0 finite and > 0.
+#must_use
+fn kerr_spm_max_frequency_shift(phi_max, t0) {
+    if ((_nl_finite(phi_max) & _nl_pos(t0)) == 0) { return _PRK_NAN; }
+    return _nl_pz(f64_div(f64_mul(_NL_SPM_G, phi_max), t0));
+}
+
+# The critical power for self-focusing, the Townes power N_c lambda^2/(8 pi^2 n0 n2) =
+# 1.8623 lambda^2/(4 pi n0 n2): a beam of circular cross section above it collapses. NaN unless
+# n0 and lambda are finite and > 0 and n2 > 0 (a medium with n2 <= 0 does not self-focus).
+#must_use
+fn kerr_critical_power(n0, n2, wavelength) {
+    if ((_nl_pos(n0) & _nl_pos(n2) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    return f64_div(f64_mul(_NL_TOWNES, f64_mul(wavelength, wavelength)), f64_mul(n0, n2));
+}
+
+# The critical power for self-focusing of a collimated Gaussian beam, 1.8962 lambda^2/(4 pi n0 n2)
+# (Fibich & Gaeta 2000), 1.8% above the Townes power. NaN as kerr_critical_power.
+#must_use
+fn kerr_critical_power_gaussian(n0, n2, wavelength) {
+    if ((_nl_pos(n0) & _nl_pos(n2) & _nl_pos(wavelength)) == 0) { return _PRK_NAN; }
+    return f64_div(f64_mul(_NL_GAUSS, f64_mul(wavelength, wavelength)), f64_mul(n0, n2));
+}

@@ -2,6 +2,228 @@
 
 ## [Unreleased]
 
+## [2.15.2] - 2026-11-08 — consumer-clean bundles, nonlinear optics, negative-index media, the CIE 2006 observer
+
+Two pieces of work in one release, as asked:
+- the repair of `docs/development/issues/archived/2026-11-08-bundle-consumer-compile-warnings.md`,
+  filed by tanmatra's port: a consumer of `dist/prakash.cyr` could not compile warning-free;
+- the three items the roadmap had pinned to 2.16.0, 2.17.0 and 2.18.0: nonlinear optics,
+  negative-index media and the CIE 2006 physiological observer. The roadmap now pins nothing.
+
+Toolchain unchanged, cyrius 6.7.18. **One breaking change:** the four 2D-FFT entry points moved
+to a third bundle (below; `docs/guides/upgrading.md` has the migration).
+
+Suite **14,191 → 14,647 assertions across 42 suites** (three new), 0 failed. `cyrius audit` exits 0
+with its bench section passing; `deps --verify` 114/114; `#must_use` 551 → **587**, 0 lost, and equal to the raw count; reference coverage
+**586/586**. Benchmarks 185 → **195**. `scripts/check-consumer-link.sh` passes in both its
+modes: the pinned toolchain bare, and cyrius 6.6.13's stdlib.
+
+### Breaking — the FFT surface has its own bundle
+- **`diffraction_pattern_2d`, `diffraction_pattern_circular`, `psf_from_wavefront` and
+  `psf_diffraction_limited` moved to `src/wave_pattern_fft.cyr`.** That module ships only in the
+  new `[lib.fft]` profile, `dist/prakash-fft.cyr`: the core plus the FFT surface. A consumer of it
+  declares `[deps.hisab]` itself.
+  - These were prakash's only calls into hisab. Nothing else in prakash calls them, so the split
+    moved code and changed no value.
+  - The rest of `wave_pattern` stays in every bundle: `Pattern2D`, the point sources,
+    `interference_pattern`, `spectrum_strip*`.
+- **The ai bundle no longer carries them either.** It is the core plus the AI client. No bundle
+  combines the AI client and the FFT surface.
+- An add-on bundle of `wave_pattern_fft` alone was tried. It fails distlib's compile-verify,
+  which needs `error.cyr`'s `PK_ERR_*` in the same unit, so the fft bundle is whole, like ai.
+
+### Fixed — a consumer of the bundle compiles warning-free
+The issue named three diagnostics that every hisab-free consumer saw and could not silence
+without editing its vendored copy. Its repro now reports 0 of them.
+- **Two `comparison mixes f64 and integer operands` in the CRI fast path**
+  (`_cri_tcs_xyz`, `dist/prakash.cyr:9213-9214`).
+  - The alignment test compared untyped `Spd_*` getters with `f64_from(380)` and `f64_from(5)`.
+    It now compares them with the bit patterns `0x4077C00000000000` and `0x4014000000000000`:
+    the same bit compare, and silent.
+  - `tests/constants.tcyr` pins both literals.
+  - `tests/spectral_cie.tcyr` pins that the test is still exact. An SPD one ulp off in its start
+    (either way) or its step takes the interpolating path, and each case is built so the two
+    paths give different X. Two mutants that make either compare tolerant are killed.
+- **`undefined function 'num_fft'`.** The core and ai bundles no longer contain the FFT surface
+  (above), and no code line in them names `num_fft`.
+- **`refusing to overwrite stdlib leaf 'sakshi'`, on prakash's account.** First, confirmed: the
+  stdlib snapshot that wins is byte-identical to hisab's sakshi package (2.5.10,
+  sha256 `8a819554…`).
+  - `[deps.hisab]` is now `scope = "test"`. It is a dependency of prakash's suite and of the fft
+    bundle's consumers, not of prakash, and cyrius never walks a dependency's test-scope deps.
+  - A consumer of prakash therefore no longer resolves hisab: not its 3.6 MB, which nothing
+    included, and not its sakshi package, which caused the warning.
+  - ⚠ prakash's own resolve still prints it. Its test pass resolves hisab, and the `sandhi` leaf
+    requires the `sakshi` leaf, so dropping `sakshi` from `[deps] stdlib` changes nothing
+    (measured). Only hisab can retire it, by taking sakshi as a stdlib leaf.
+
+### Changed — dependencies, bundles and their gates
+- **`include "dist/prakash.cyr"` now compiles on its own at the pin.** With hisab out of
+  distlib's verify, each bundle's `# Requires` block is the true leaf set (nine for the core,
+  instead of bayan alone).
+- **`scripts/sync-deps-sidecar.sh` stays, for a new reason, and writes three sidecars.** The
+  published `dist/*.deps` are still the declared lists, not the generated nine. The generated
+  set is the pinned snapshot's include closure: at 6.7.18 bayan pulls in syscalls, io and result,
+  and at 6.6.13 (the README's floor) it does not, so the nine are refused there on `SYS_WRITE`
+  and the `file_*`, `Ok` and `Err` calls. Its header records the measurement.
+- **`scripts/check-consumer-link.sh` rewritten for three bundles.** It now asserts:
+  - the core compiles with no undefined function and no warning at all;
+  - it runs with ranga's values;
+  - it compiles alone at the pin;
+  - it does not ship the FFT surface;
+  - the fft bundle refuses an FFT call without hisab, for `num_fft` only;
+  - with hisab, in either include order, the fft bundle builds and gives an Airy pattern peaked
+    at the centre.
+- **CI** runs `cyrius distlib --all` and fails on an untracked dist file as well as a changed one.
+  It scans the fft bundle for TLS symbols too. The release workflow ships `prakash-<v>-fft.cyr`.
+- `tests/ai_bundle.tcyr` checks an interference grid through the ai bundle in place of the PSF it
+  no longer ships.
+
+### Added — nonlinear optics (`wave_nonlinear`, new module; the roadmap's 2.16.0)
+- **Second-harmonic generation:**
+  - `shg_phase_mismatch` gives Δk = 4π(n₂ω − n_ω)/λ.
+  - `shg_coherence_length` gives π/|Δk|, Fejer's definition (Boyd's 2/Δk and the 2π/Δk of some
+    texts are named in the header), and +∞ at phase matching.
+  - `shg_qpm_period` gives 2 l_c.
+  - `shg_qpm_d_eff(d, m, D)` gives (2/(mπ)) sin(mπD) d, exactly 0 for even orders at 50% duty.
+  - `shg_phase_matching_factor` gives sinc²(ΔkL/2).
+  - `shg_efficiency` is the plane-wave, undepleted-pump η = 8π²d²L²I sinc²/(ε₀c n_ω² n₂ω λ²). It
+    takes Δk as given, so a QPM grating or a tuning offset rides in it.
+- **The Kerr effect:**
+  - `kerr_index` gives n₀ + n₂I, and `kerr_n2_from_chi3` gives 3χ⁽³⁾/(4n₀²ε₀c).
+  - `kerr_phase` gives (2π/λ)n₂IL.
+  - `kerr_b_integral` sums that over a path of elements.
+  - `kerr_spm_frequency_shift` gives −(2π/λ)n₂L dI/dt; the leading edge red-shifts for n₂ > 0.
+  - `kerr_spm_max_frequency_shift` gives √2e^(−1/2) φ_max/T₀ for a Gaussian pulse (Agrawal's 0.86).
+  - `kerr_critical_power` is the Townes power N_c λ²/(8π²n₀n₂), N_c = 11.70089652.
+  - `kerr_critical_power_gaussian` gives Fibich & Gaeta's 1.8962 λ²/(4πn₀n₂).
+- **Pinned against references that share no formula with the code:**
+  - the efficiency through Boyd's Gaussian-units form, with d, I, L and λ converted;
+  - |∫e^(iΔkz)dz|² by Simpson's rule;
+  - a periodically poled crystal summed in closed form segment by segment. It equals a
+    phase-matched crystal with d_eff = 2d/π, which pins the coherence length, the QPM period
+    and Fejer's factor together;
+  - n₂ through Boyd's esu form;
+  - N_c shot in the suite from ΔR − R + R³ = 0 (R(0) = 2.2062009, Weinstein).
+
+### Added — negative-index media (`wave_nim`, new module; the roadmap's 2.17.0)
+- **Index and impedance:** `nim_index` gives n = √ε√μ with principal roots, so Im n ≥ 0 and
+  Re n < 0 exactly where arg ε + arg μ > π. `nim_impedance` gives z = √μ/√ε with Re z ≥ 0.
+  `nim_index_real` covers lossless real media and gives NaN for a single-negative one.
+- **Responses:** `nim_drude`, `nim_lorentz`, and Pendry's split-ring `nim_srr_permeability`
+  1 − Fω²/(ω² − ω₀² + iγω).
+- **Refraction:** `nim_snell` uses signed indices, so the ray refracts negatively.
+  `nim_fresnel` runs from a lossless double-positive or double-negative medium into a passive
+  complex (ε, μ). It writes s and p amplitudes in ray_fresnel's Chipman sign, and the energies.
+- **The flat lens:**
+  - `nim_slab` gives a slab's t and r at any kx, evanescent included.
+  - `pendry_lens_transfer` gives the image transfer T = t e^(iq₁k₀d): exactly 1 for ε = μ = −1 at
+    every kx, even where t itself overflows.
+  - `pendry_resolution_limit` is Smith et al.'s ln(2/δ)/d.
+  - `veselago_image_distance` gives d/|n| − a, and `veselago_internal_focus` gives a|n|.
+- **Pinned against:**
+  - Kramers-Kronig, Re χ rebuilt from Im χ alone, for all three responses (it pins the time
+    convention to causality), and the f-sum rule;
+  - `fresnel_amplitudes` (itself pinned by a 6×6 Maxwell solve) from vacuum and from glass,
+    through TIR;
+  - `multilayer_rta` for μ = 1 slabs;
+  - a 4×4 boundary-value solve written in the suite;
+  - the 80-digit Airy form for the lossy lens;
+  - rays traced with `nim_snell` alone;
+  - duality, R + T = 1, the matched r = 0, and tangential-E continuity into and out of a
+    double-negative medium.
+
+### Added — the CIE 2006 physiological observer (`spectral_cie2006`, new module; the roadmap's 2.18.0)
+- **The model:** `cie2006_new(field, age)` builds an observer for a field of 1–10° and an age of
+  20–80. Its cone fundamentals come from CIE 170-1:2006:
+  - photopigment low-density absorbances, self-screened by peak densities 0.38 + 0.54e^(−f/1.333)
+    and 0.30 + 0.45e^(−f/1.333);
+  - the macular pigment, 0.485e^(−f/6.132);
+  - the lens and ocular media with the age model (1 + 0.02(A − 32)), (1.56 + 0.0667(A − 60))
+    from 60;
+  - densities rounded half away from zero to 3 decimals, as the CIE TC 1-97 reference calculator
+    does.
+- **Lookups:** `cie2006_lms` gives the energy or quantal fundamentals at any wavelength in
+  390–830 nm, linear between whole nanometres, with S exactly 0 past 615 nm.
+  `cie2006_ocular_density`, `cie2006_macular_density` and the three `*_peak_density` functions
+  expose the filters.
+- **The two standard observers.** At exactly 2° and 10°, age 32, the energy fundamentals are the
+  published tables (nine figures at every whole nanometre, 2,216 values), as the calculator returns
+  them. The published tables are interpolated from 5-nm values, while the model's inputs carry
+  kinks where the macular density reaches 0 (550 nm) and the ocular density does (660 nm). So the
+  model departs from the 2° table by up to 2.8e-4 between the 5-nm rows (551–554 nm), though within
+  1.5e-6 on them. Any other field or age, 2 + 1 ulp included, is the model.
+- **CIE 2015 XYZ:** `cie2006_lms_to_xyz` and `cie2006_xyz_cmf` give the CIE 170-2:2015 XYZ
+  functions for 2° and 10° (an f64 field of exactly 2.0 or 10.0, as `cie2006_new` takes). Built on
+  the published fundamentals, they reproduce the published 1-nm XYZ tables to their seven figures.
+  - The x̄ and z̄ coefficients were verified here by a least-squares fit to the published tables.
+  - The ȳ coefficients are the calculator's own.
+  - Other fields have no published transformation, so they are refused.
+- **The data:** the calculator's own inputs, read at every whole nanometre (1,703 values).
+  - `D_ocul,2` follows the calculator's cubic spline, ringing past 460 nm included, because an age
+    other than 32 weighs it.
+  - Each fundamental is normalized to the maximum of the cubic through the 1-nm samples about its
+    peak. Measured over fields 1–10° in steps of 0.25 and ages 20–80 in steps of 2, that is within
+    6.4e-6 (L), 3.4e-5 (S) and, for M, 4.5e-6 in quanta but 8.0e-5 in energy, of the calculator's
+    0.1-nm peak. The M worst case (6.75°, 80) is a second energy peak at 553.4 nm, narrower than
+    1 nm, which no interpolation of 1-nm inputs can find.
+- **Pinned against the published tables:**
+  - the standard observers exactly, at 172 rows of the 1-nm tables (551–554 and 655–668 nm
+    included), and their XYZ to the published 1-nm tables' seven figures;
+  - the coefficients of both matrices exactly, by unit vectors;
+  - the MODEL at 2° (field 2 + 1 ulp) within 1.5e-6 on the table's 5-nm rows, and at 10° within
+    1e-5: that table is Stockman & Sharpe's own, and the model reproduces its shape only to 6.9e-6;
+  - equal x̄, ȳ, z̄ integrals;
+  - six other observers, the M worst case among them, on 63 rows off the 5-nm knots, and the ocular
+    density where the reference's spline rings. All against the model evaluated outside this code
+    (numpy, the calculator's 0.1-nm data); the review's independent replica agrees with those
+    references to 4.4e-16.
+
+### Verification
+Each new module had an independent review against the literature, with a mutation sweep:
+- **Nonlinear: one physics defect.** The Gaussian-beam critical power was Marburger's
+  3.77λ²/(8πn₀n₂), credited to Fibich & Gaeta. Their value is 1.8962λ²/(4πn₀n₂), 0.6% higher and
+  1.8% above Townes. Also fixed:
+  - a −0 efficiency;
+  - NaN past |ΔkL/2| = 2⁶³ (the factor is below 1.2e-38 there, now 0);
+  - 0·∞ = NaN in a Kerr phase whose I·L overflows;
+  - three constants 1 ulp off;
+  - eight surviving mutants, each now killed by a new assertion.
+- **Negative-index: one high-severity defect.** The lossless perfect lens gave T = −8.6e-8 at
+  kx = 22.63, k₀d = 2, reported as success; one random kx in 27 failed. q₁ and q₂ round
+  differently, so Y₁ + Y₂ came out at an ulp instead of 0.
+  - The suite had sampled only kx = k/4, where both are exact.
+  - The slab is now t = 1/[e^(iφ) − (i/2)(S²/Y₁)m k₀d sinc φ], with S built from
+    μ²(Y₁² − Y₂²) = μ(μ − ε) − kx²(μ − 1)(μ + 1), which is exactly 0 at the lens.
+  - That also fixed wrong values reported as success where e² went subnormal (κk₀d > 354), the
+    sign of Im T for a lens with δ = 1e-9, and near-zero-ε slabs (t = 2i at ε = 1e-36, now
+    0.8 + 0.4i).
+  - Also fixed: −0 outputs; the Drude, Lorentz and split-ring forms rescaled so no squared
+    frequency under- or overflows; `nim_index_real` at 1e-200; eight survivors killed.
+  - A mutant restoring the direct Y₁ + Y₂ is killed by five assertions.
+- **CIE 2006: two over-claims.** Both came from tests that sampled only where the error is zero.
+  The model and all 1,703 embedded values checked out bit-exact.
+  - **The standard observers between 5-nm rows.** `cie2006_xyz_cmf(552, 2)` gave ȳ = 0.9932162,
+    where the published table has 0.9934913: 2.8e-4 low. The suite had pinned only the 5-nm rows,
+    where the error is at most 1.7e-6. The standard observers now return the published tables
+    (above), pinned at 172 1-nm rows.
+  - **The normalization bound.** It was stated as 9e-6 and 3e-5 from a coarse sweep; the
+    measured bound is 8.0e-5 (M energy). Documented, and pinned at its worst case.
+  - Also: S ramped from 615 to 616 nm instead of stopping at 615; the XYZ functions took an
+    integer field where `cie2006_new` takes an f64; five survivors (two matrix digits, the
+    interpolation weight in two places, the spline ringing) are killed now.
+
+### Performance
+New rows only, and no comparison is claimed for existing ones. The core bundle grows from 945 KB
+to 1.19 MB, most of it the CIE 2006 data (3,919 values). The new rows, on a shared host:
+- `nonlinear/shg_efficiency` 129 ns, `kerr_b_integral_3` 102 ns, `kerr_critical_power` 26 ns;
+- `nim/index` 145 ns, `nim/fresnel` 498 ns, `nim/slab_evanescent` 728 ns,
+  `nim/pendry_lossy_lens` 709 ns;
+- `cie2006/new` 320 µs (six normalizations over 441 rows, paid once per observer);
+- `cie2006/lms` 98 ns and `cie2006/xyz_cmf` 126 ns, both for the 2° standard observer, whose
+  energy fundamentals are a table read. A model observer's lookup costs about 1 µs, measured
+  before the standard tables went in.
+
 ## [2.15.1] - 2026-11-02 — a P(-1) audit of the whole library, and the documentation brought up to date
 
 The first whole-library audit since 2.4.8. Ten modules or major features have landed since then

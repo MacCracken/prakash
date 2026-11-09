@@ -502,6 +502,53 @@ polarization.
 Novotny & Hecht, *Principles of Nano-Optics* §3.6; Youngworth & Brown, Opt. Express 7, 77
 (2000).
 
+## Nonlinear Optics (`wave_nonlinear`, 2.15.2)
+
+SI throughout; λ is the fundamental's vacuum wavelength.
+
+### Second-harmonic generation (plane waves, undepleted pump)
+```
+Δk  = k(2ω) - 2k(ω) = 4π (n(2ω) - n(ω))/λ
+l_c = π/|Δk|            Λ_QPM = 2 l_c            (Fejer et al. 1992)
+d_m = (2/(mπ)) sin(mπD) d                         (order m, duty D)
+η   = I(2ω)/I(ω) = 8π² d_eff² L² I(ω) sinc²(ΔkL/2) / (ε0 c n(ω)² n(2ω) λ²)
+```
+From dA₂/dz = (iω₂d_eff/(n₂c)) A₁² e^{iΔkz} with I = 2nε₀c|A|² (Boyd ch. 2). The undepleted η
+overstates the phase-matched tanh²(√η) by a fraction 2η/3. sinc² = 1/2 at |ΔkL/2| = 1.3915574.
+
+### Kerr effect
+```
+n = n0 + n2 I            n2 = 3 χ(3)/(4 n0² ε0 c)           (Boyd eq. 4.1.19)
+B = (2π/λ) Σ n2_j I_j L_j                                   (the nonlinear phase of a path)
+δω(t) = -(2π/λ) n2 L dI/dt        δω_max = √2 e^{-1/2} φ_max/T0 = 0.8578 φ_max/T0
+P_T = N_c λ²/(8π² n0 n2) = 1.8623 λ²/(4π n0 n2),  N_c = 11.70089652   (Townes)
+P_G = 1.8962 λ²/(4π n0 n2)                                  (Gaussian beam, Fibich & Gaeta 2000)
+```
+δω_max is for I = I₀ exp(-t²/T₀²). N_c is the norm of the ground state of ΔR − R + R³ = 0; the
+suite shoots it from that equation.
+
+## Negative-Index Media (`wave_nim`, 2.15.2)
+
+Time dependence e^{-iωt}; passive media have Im ε, Im μ ≥ 0. Wavevectors in units of k0.
+```
+n = √ε √μ (principal roots)  ⇒  Im n ≥ 0,  Re n < 0 ⇔ arg ε + arg μ > π
+z = √μ/√ε,  Re z ≥ 0,  n = ε z
+ε_Drude = ε∞ - ωp²/(ω² + iγω)
+χ_Lorentz = f ω0²/(ω0² - ω² - iγω)
+μ_SRR = 1 - F ω²/(ω² - ω0² + iγω)        (Pendry et al. 1999; Re μ = 0 at ω0/√(1-F))
+q = √(εμ - kx²),  Im q ≥ 0, and for real q, Re(q/μ) ≥ 0
+Y = q/μ (s),  q/ε (p);   r = (Y1 - Y2)/(Y1 + Y2);   t_s = 2Y1/(Y1+Y2);   t_p = t_H z2/z1
+```
+The slab (vacuum both sides), φ = q₂k₀d, m = μ (s) or ε (p), S = Y1 + Y2, P = Y1² − Y2²:
+```
+t = 1/[e^{iφ} - (i/2)(S²/Y1) m k0d sinc φ]        r = -(i/2)(P/Y1) m k0d sinc φ · t
+μ² P = μ(μ - ε) - kx²(μ - 1)(μ + 1)               (s; ε and μ exchanged for p)
+T = t e^{i q1 k0d}  (= 1 for ε = μ = -1, every kx: Pendry 2000)
+k_max = ln(2/δ)/d   (ε = μ = -1 + iδ, |T| ≈ 1/2; Smith et al. 2003)
+```
+The P form makes S exactly 0 at the lens. The paraxial Veselago image of a point a in front
+of a slab of index n < 0 lies d/|n| − a behind it (exact at n = −1), after a focus a|n| inside.
+
 ## Spectral
 
 ### Planck's Law
@@ -607,6 +654,26 @@ FLUOR_DOWN zeroes o < i.
 
 The prefactor is (9000 ln 10/(128 π⁵ N_A) × 10¹⁴)^(1/6) nm, against Lakowicz's 0.211 Å and IUPAC's
 2.108×10⁻² nm.
+
+### The CIE 2006 Physiological Observer (`spectral_cie2006`, 2.15.2)
+Field f in degrees (1–10), age A in years (20–80); CIE 170-1:2006 as the TC 1-97 calculator
+computes it.
+```
+D_mac = 0.485 e^{-f/6.132}   D_LM = 0.38 + 0.54 e^{-f/1.333}   D_S = 0.30 + 0.45 e^{-f/1.333}
+        (each rounded half away from zero to 3 decimals)
+D_ocul = (1 + 0.02(A - 32)) D_ocul,1 + D_ocul,2        A < 60
+       = (1.56 + 0.0667(A - 60)) D_ocul,1 + D_ocul,2   A >= 60
+q_i = (1 - 10^{-D_i A_i(λ)}) 10^{-D_mac M(λ)/0.35 - D_ocul(λ)}     e_i = q_i λ
+```
+Each normalized to a peak of 1 (from 1-nm data: within 6.4e-6 for L, 3.4e-5 for S, and for M
+4.5e-6 in quanta but 8.0e-5 in energy, of the calculator's 0.1-nm peak). At exactly 2° and 10°,
+age 32, the energy fundamentals are the published tables, as the calculator returns them (the
+model departs from them by up to 2.8e-4 between their 5-nm rows). CIE 170-2:2015 XYZ from the
+energy fundamentals:
+```
+2°:  x̄ = 1.94735469 l̄ - 1.41445123 m̄ + 0.36476327 s̄   ȳ = 0.68990272 l̄ + 0.34832189 m̄   z̄ = 1.93485343 s̄
+10°: x̄ = 1.93986443 l̄ - 1.34664359 m̄ + 0.43044935 s̄   ȳ = 0.69283932 l̄ + 0.34967567 m̄   z̄ = 2.14687945 s̄
+```
 
 ## Lens
 

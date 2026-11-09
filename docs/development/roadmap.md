@@ -1,6 +1,6 @@
 # Prakash Roadmap
 
-> **Prakash** is the optics/light-simulation library, written in [Cyrius](https://github.com/MacCracken/cyrius). Its one external math call is hisab's FFT (`num_fft`). Consumers are listed in `docs/architecture/overview.md`.
+> **Prakash** is the optics/light-simulation library, written in [Cyrius](https://github.com/MacCracken/cyrius). Its one external math call is hisab's FFT (`num_fft`), which ships only in the fft bundle. Consumers are listed in `docs/architecture/overview.md`.
 
 **Forward-facing only.** This lists what is not done yet. Shipped work lives in
 `CHANGELOG.md`; a finished item is deleted from here, not checked off.
@@ -18,31 +18,17 @@ Prakash owns the **physics of light**: how light travels, bends, reflects, inter
 
 ## Release plan
 
-Each open item is pinned to the minor release that ships it. Order is build order,
-but nothing here depends on anything else here, so any release can be swapped.
-Fixes found along the way ship as patches of the current minor.
+Each open item is pinned to the minor release that ships it, in build order. Fixes found along
+the way ship as patches of the current minor.
 
-| Version | Release | Pinned against |
-|---|---|---|
-| **2.16.0** | Nonlinear optics | SHG, Kerr |
-| 2.17.0 | Negative-index media | Veselago-Pendry lens |
-| 2.18.0 | CIE 2006 observer | CIE 170-1:2006 tables |
+**No release is pinned.** 2.15.2 shipped the last three rows (nonlinear optics, negative-index
+media, the CIE 2006 observer; see `CHANGELOG.md`). The next item is added here with the release
+that carries it and what it is pinned against.
 
-Keep each section below to a few lines: what ships and what it is pinned against.
-
-### 2.16.0 — Nonlinear optics
-- **SHG:** phase mismatch sinc²(ΔkL/2), coherence length, undepleted-pump
-  efficiency.
-- **Kerr:** n = n₀ + n₂I, self-phase modulation, B-integral, critical power for
-  self-focusing.
-
-### 2.17.0 — Negative-index media
-Snell and Fresnel for ε, μ < 0, Drude-Lorentz ε(ω) and μ(ω), and the
-Veselago-Pendry flat lens.
-
-### 2.18.0 — CIE 2006 physiological observer
-Age- and field-size-dependent cone fundamentals: lens and macular pigment optical
-densities, and LMS → XYZ. Pinned to the published 2° and 10° tables at age 32.
+Upstream, not prakash's to change: prakash's own `cyrius deps` still prints `refusing to
+overwrite stdlib leaf 'sakshi'`, because hisab takes sakshi as a package while the `sandhi` leaf
+requires the `sakshi` leaf. Only hisab moving to the stdlib leaf retires it; the two copies are
+byte-identical at the 3.4.1 pin.
 
 ## Constraints — read before optimizing or testing
 
@@ -82,6 +68,11 @@ Each of these rules is a measurement. The CHANGELOG has the story behind each on
   before widening it; water's four-term fit merges to 3.5e-6 in n.
 - **An `Spd`** holds point samples, not bin integrals. Integrating while building
   one makes photometry 5× wrong while chromaticity still looks right.
+- **CIE 2006 normalization:** from 1-nm data the cone peaks reach the TC 1-97
+  calculator's 0.1-nm normalization to 6.4e-6 (L), 3.4e-5 (S) and 8.0e-5 (M,
+  energy, at 6.75 deg and 80: a sub-nanometre second peak), and no interpolation
+  of the inputs does better (measured). Closer needs the 0.1-nm data, 44,000
+  values. The standard observers are the published tables instead.
 
 **Testing**
 - **Pin against an independent implementation or reference**, never a value derived
@@ -97,6 +88,9 @@ Each of these rules is a measurement. The CHANGELOG has the story behind each on
   supplement value pins; they never replace them.
 - **Numeric windows and tolerances:** measure them across the whole domain,
   including both edges.
+- **Sample non-dyadic inputs.** A dyadic argument (k/4) is exact where a general
+  one rounds: 2.15.2's perfect lens passed every kx = k/4 and failed one random
+  kx in 27.
 - **Defect classes** (null handles, zero counts) are swept mechanically, one build
   per public function, not by reading.
 - **Upstream defects** are pinned at their defective value, so the assertion fails

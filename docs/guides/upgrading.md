@@ -20,13 +20,56 @@ details of each change are in `CHANGELOG.md`.
   none of them matches any of ranga's 784 source-level names or anything in its
   vendored `lib/`.
 - **It builds without hisab, and on ranga's toolchain.** The bundle compiles and
-  runs ranga's surface with one `undefined function 'num_fft'` warning.
+  runs ranga's surface: from 2.15.2 with no warning at all, through 2.15.1 with one
+  `undefined function 'num_fft'` warning.
   `scripts/check-consumer-link.sh` is the check. **CI runs it bare**, which covers
   the pinned cyrius with prakash's own `lib/` on every commit. **ranga's exact
   configuration** — cyrius 6.6.2 and ranga's own vendored stdlib — was checked by
   hand at 2.5.1 and is not held by CI; to repeat it, name ranga's current pin:
   `./scripts/check-consumer-link.sh --root ~/Repos/ranga ~/.cyrius/versions/<pin>/bin/cycc`.
   ⚠ From 2.10.1 that passes in full only at cyrius ≥ 6.6.13; see below.
+
+## 2.15.2: the FFT surface has its own bundle, and the core compiles warning-free
+
+**If you call none of `diffraction_pattern_2d`, `diffraction_pattern_circular`,
+`psf_from_wavefront` or `psf_diffraction_limited`, there is nothing to do.** No other
+name, signature or value moves, the cyrius pin stays at 6.7.18, and the core bundle now
+compiles with no warning. Through 2.15.1 a hisab-free consumer saw three diagnostics it
+could not silence: `undefined function 'num_fft'`, two `comparison mixes f64 and integer
+operands` at `dist/prakash.cyr:9213-9214`, and the resolver's `refusing to overwrite
+stdlib leaf 'sakshi'`. The first two are gone. The third is gone on prakash's account,
+because a consumer no longer resolves hisab through prakash.
+
+**If you call one of those four**, they moved to `dist/prakash-fft.cyr`, a third whole
+bundle: the core plus `wave_pattern_fft`. Pull it in place of the core, and declare hisab
+yourself:
+
+```toml
+[deps.hisab]
+git     = "https://github.com/MacCracken/hisab.git"
+tag     = "3.4.1"
+modules = ["dist/hisab.cyr"]
+
+[deps.prakash]
+git     = "https://github.com/MacCracken/prakash.git"
+tag     = "2.15.2"
+modules = ["dist/prakash-fft.cyr"]
+```
+
+- **The ai bundle lost them too.** `dist/prakash-ai.cyr` is the core plus the AI client, as
+  its name says. There is no bundle with both the AI client and the FFT surface. One can be
+  added if a consumer needs it.
+- **hisab is no longer a transitive dependency.** prakash's `[deps.hisab]` is
+  `scope = "test"`, which cyrius never walks for a consumer. Through 2.15.1 every consumer
+  vendored hisab's 3.6 MB `lib/hisab.cyr`, which nothing included, and hisab's sakshi
+  package. A consumer that used that transitive copy now has to declare hisab, as above.
+- **`include "dist/prakash.cyr"` compiles on its own at cyrius 6.7.18.** Its `# Requires`
+  block is now verified without hisab in scope, so it names the nine leaves the bundle
+  really needs (it named only bayan before). On an older stdlib, declare
+  `dist/prakash.deps`, which is unchanged: the generated nine are the 6.7.18 snapshot's
+  include closure and are refused at 6.6.13.
+- The rest of `wave_pattern` (`Pattern2D`, `pattern2d_*`, the point sources,
+  `interference_pattern`, `spectrum_strip*`) stays in every bundle.
 
 ## 2.15.1: an audit, and what it moves
 
@@ -263,7 +306,7 @@ allocator itself; its users might.
 incomplete: the 2D-diffraction scratch blocks (`diffraction_pattern_2d` /
 `_circular`, `psf_*`) survived it and were then written into memory the allocator
 had already handed back out — 12,416 of a fresh 16,384-word buffer overwritten,
-and the pattern itself wrong. 2.5.1 covers them.
+and the pattern itself wrong. 2.5.1 covers them. (From 2.15.2 they live in `wave_pattern_fft`, in the fft bundle.)
 
 ### Elsewhere in the same bundle
 
@@ -273,6 +316,7 @@ does not call — relevant only if a consumer starts to:
 | Release | Module | Change |
 |---|---|---|
 | 2.3.0 | wave_pattern | hisab 3.x: `num_fft` returns a `Result`; the four FFT entry points need hisab ≥ 3.0 if linked |
+| 2.15.2 | wave_pattern_fft | The four FFT entry points moved to `dist/prakash-fft.cyr` (above); the core and ai bundles no longer carry them |
 | 2.4.2–2.4.4 | ray_dispersion | `sellmeier_diamond`, `sellmeier_water`, `schott_bk7`, `cauchy_fused_silica`, `sellmeier_sf11`, `sellmeier_sapphire` coefficients corrected |
 | 2.4.5 | atmosphere | Rayleigh constants now describe one air (they were 12% inconsistent) |
 | 2.4.6 | lens | `lens_longitudinal_spherical_aberration` bracket corrected: ×6.15 at n = 1.5 (4.46 / 3.45 / 2.79 at 1.6 / 1.7 / 1.8). The 2.5.0 factor applies on top |

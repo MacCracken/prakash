@@ -1,0 +1,667 @@
+# wave_nim.cyr -- negative-index media: the index and impedance of an (eps, mu) medium, Drude and
+# Lorentz responses, Snell and Fresnel for eps, mu < 0, and the Veselago-Pendry flat lens
+# Usage: bundled after wave_nonlinear; self-contained (requires error.cyr only)
+#
+# New in 2.15.2 (the roadmap's 2.17.0 item), and NOT a port. A medium whose permittivity and
+# permeability are both negative has a negative index (Veselago, Sov. Phys. Usp. 10, 509 (1968)):
+# its phase runs against its energy, a ray crossing into it bends to the same side of the normal,
+# and a flat slab of n = -1 focuses. Pendry showed the slab amplifies the evanescent field as well,
+# so in the lossless limit the image is perfect (Phys. Rev. Lett. 85, 3966 (2000)). Such media are
+# built from wires (a Drude eps, Pendry et al., Phys. Rev. Lett. 76, 4773 (1996)) and split rings
+# (a resonant mu, Pendry et al., IEEE Trans. Microwave Theory Tech. 47, 2075 (1999)), first
+# together by Smith et al., Phys. Rev. Lett. 84, 4184 (2000). Loss limits the lens: its transfer
+# function falls to about one half at k_max = ln(2/delta)/d for eps = mu = -1 + i delta (Smith et
+# al., Appl. Phys. Lett. 82, 1506 (2003)).
+#
+# CONVENTIONS — read these before comparing a value against another source:
+# - Time dependence e^(-i w t), as ray_fresnel and multilayer_rta: a passive medium has
+#   Im eps >= 0 and Im mu >= 0, and a field e^(i k z) with Im k >= 0 decays along +z. A gain
+#   medium (Im < 0) is refused: its branch of the index is not determined by passivity. A -0
+#   imaginary part counts as +0.
+# - eps and mu are relative. THE INDEX is n = sqrt(eps) sqrt(mu) with both roots principal: for a
+#   passive medium Im n >= 0, and Re n < 0 exactly when arg eps + arg mu > pi (the
+#   Depine-Lakhtakia condition), which includes eps, mu < 0 lossless. THE IMPEDANCE is
+#   z = sqrt(mu/eps), principal, so Re z >= 0: a lossless double-negative medium has z > 0 and
+#   n = eps z < 0. eps = mu = -1 has n = -1, z = 1, matched to vacuum.
+# - Wavevectors are in units of k0 = 2 pi/lambda0: the transverse kx is n1 sin(theta) in the
+#   incidence medium, and |kx| > 1 in vacuum is an evanescent wave. The normal component in a
+#   medium is q = sqrt(eps mu - kx^2), taken with Im q >= 0, and for a lossless medium with q
+#   real, with the sign that carries energy forward: Re(q/mu) >= 0, which is q < 0 in a
+#   double-negative one.
+# - The admittances are Y = q/mu for s (TE, E normal to the plane of incidence) and Y = q/eps for
+#   p (TM). r = (Y1 - Y2)/(Y1 + Y2) for both: for p that is the H field's, which is Chipman's sign
+#   for the E field as ray_fresnel's fresnel_amplitudes uses it (r_p = -r_s at normal
+#   incidence). t_s = 2 Y1/(Y1 + Y2) is the E field's, and t_p = 2 Y1/(Y1 + Y2) z2/z1 too, the
+#   H field's times the impedances. The energy is T = Re(Y2)/Re(Y1) |t_H|^2.
+# - THE SLAB of thickness d between vacuum on both sides, k0 d given: with Y1 the vacuum's and Y2
+#   the slab's admittance, e = e^(i q2 k0 d),
+#     t = 4 Y1 Y2 e/((Y1 + Y2)^2 - (Y1 - Y2)^2 e^2),   r = (Y1^2 - Y2^2)(1 - e^2)/(same).
+#   Both are even in q2, so its branch does not matter; Im q2 >= 0 keeps e from overflowing. The
+#   lens transfer function T = t e^(i q1 k0 d) is the field at an image plane b behind the slab
+#   from a source a in front, a + b = d: 1 for every kx at eps = mu = -1, lossless.
+# - The Veselago image of a slab of index n < 0 in vacuum, paraxially, lies d/|n| - a behind it,
+#   after a focus a |n| inside. At n = -1 every ray meets there, so it is exact; at any other
+#   n it is the paraxial image of an aberrated focus.
+
+var NIM_TE = 0;
+var NIM_TM = 1;
+
+# Reflection and transmission at one interface: amplitudes as (re, im) pairs, energies as reals.
+#derive(accessors)
+struct NimFresnel { rs_re; rs_im; rp_re; rp_im; ts_re; ts_im; tp_re; tp_im; refl_s; refl_p; trans_s; trans_p; }
+
+# 1 if x is finite (not NaN, not +-inf).
+fn _nim_finite(x) {
+    if ((x & _PRK_ABS) >= _PRK_INF) { return 0; }
+    return 1;
+}
+
+# 1 if x is finite and strictly positive. f64_gt is false for NaN.
+fn _nim_pos(x) {
+    if (f64_gt(x, 0) == 0) { return 0; }
+    if (x == _PRK_INF) { return 0; }
+    return 1;
+}
+
+# x, with -0 made +0.
+fn _nim_pz(x) {
+    if ((x & _PRK_ABS) == 0) { return 0; }
+    return x;
+}
+
+# 1 if (re, im) is a passive response: both finite and im >= 0 (-0 included).
+fn _nim_passive(re, im) {
+    if ((_nim_finite(re) & _nim_finite(im)) == 0) { return 0; }
+    if ((im & _PRK_ABS) == 0) { return 1; }
+    return f64_gt(im, 0);
+}
+
+# 1 if (re, im) is exactly zero.
+fn _nim_czero(re, im) {
+    if ((re & _PRK_ABS) != 0) { return 0; }
+    return (im & _PRK_ABS) == 0;
+}
+
+# (a + ib)(c + id) to out[0], out[1].
+fn _nim_cmul(a, b, c, d, out) {
+    store64(out, f64_sub(f64_mul(a, c), f64_mul(b, d)));
+    store64(out + 8, f64_add(f64_mul(a, d), f64_mul(b, c)));
+    return 0;
+}
+
+# (a + ib)/(c + id) by Smith's algorithm (no |c + id|^2 to overflow). The caller ensures c + id != 0.
+fn _nim_cdiv(a, b, c, d, out) {
+    if (f64_ge(f64_abs(c), f64_abs(d)) == 1) {
+        var t = f64_div(d, c);
+        var den = f64_add(c, f64_mul(d, t));
+        store64(out, f64_div(f64_add(a, f64_mul(b, t)), den));
+        store64(out + 8, f64_div(f64_sub(b, f64_mul(a, t)), den));
+        return 0;
+    }
+    var u = f64_div(c, d);
+    var e = f64_add(f64_mul(c, u), d);
+    store64(out, f64_div(f64_add(f64_mul(a, u), b), e));
+    store64(out + 8, f64_div(f64_sub(f64_mul(b, u), a), e));
+    return 0;
+}
+
+# The principal square root of a + ib, Re >= 0, with a -0 imaginary part read as +0, so a negative
+# real argument has the root +i sqrt(|a|): the limit from passive media (Im >= 0).
+fn _nim_csqrt(a, b, out) {
+    var m = ganita_f64_hypot(a, b);
+    if ((m & _PRK_ABS) == 0) {
+        store64(out, 0);
+        store64(out + 8, 0);
+        return 0;
+    }
+    if (f64_ge(a, 0) == 1) {
+        var x = f64_sqrt(f64_mul(F64_HALF, f64_add(m, a)));
+        store64(out, x);
+        store64(out + 8, _nim_pz(f64_div(b, f64_mul(F64_TWO, x))));
+        return 0;
+    }
+    var y = f64_sqrt(f64_mul(F64_HALF, f64_sub(m, a)));
+    if (f64_lt(b, 0) == 1) { y = f64_neg(y); }
+    store64(out, _nim_pz(f64_div(b, f64_mul(F64_TWO, y))));
+    store64(out + 8, y);
+    return 0;
+}
+
+# The normal wavevector q = sqrt(eps mu - kx^2) of a passive medium, with Im q >= 0, and for a real
+# q the sign with Re(q/mu) >= 0 (see the header), to out[0], out[1].
+fn _nim_kz(er, ei, mr, mi, kx, out) {
+    var p[16];
+    _nim_cmul(er, ei, mr, mi, &p);
+    _nim_csqrt(f64_sub(load64(&p), f64_mul(kx, kx)), load64(&p + 8), out);
+    var qr = load64(out);
+    var qi = load64(out + 8);
+    var flip = 0;
+    if (f64_lt(qi, 0) == 1) { flip = 1; }
+    if ((qi & _PRK_ABS) == 0) {
+        # Re(q conj(mu)) has the sign of Re(q/mu).
+        if (f64_lt(f64_add(f64_mul(qr, mr), f64_mul(qi, mi)), 0) == 1) { flip = 1; }
+    }
+    if (flip == 1) {
+        store64(out, _nim_pz(f64_neg(qr)));
+        store64(out + 8, _nim_pz(f64_neg(qi)));
+    }
+    return 0;
+}
+
+# ── Index and impedance ────────
+
+# The complex index n = sqrt(eps) sqrt(mu) of a passive medium, principal roots, so Im n >= 0 and
+# Re n < 0 for a double-negative one, to out[0] (re) and out[1] (im). Returns PK_ERR_NONE, or
+# PK_ERR_INVALID_PARAMETER for a null out or a response that is not finite and passive.
+#must_use
+fn nim_index(eps_re, eps_im, mu_re, mu_im, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_passive(eps_re, eps_im) & _nim_passive(mu_re, mu_im)) == 0) { return PK_ERR_INVALID_PARAMETER; }
+    var se[16];
+    var sm[16];
+    _nim_csqrt(eps_re, eps_im, &se);
+    _nim_csqrt(mu_re, mu_im, &sm);
+    _nim_cmul(load64(&se), load64(&se + 8), load64(&sm), load64(&sm + 8), out);
+    store64(out, _nim_pz(load64(out)));
+    store64(out + 8, _nim_pz(load64(out + 8)));
+    return PK_ERR_NONE;
+}
+
+# The relative wave impedance z = sqrt(mu/eps), principal, so Re z >= 0, to out[0], out[1]. 1 in
+# vacuum and at eps = mu = -1. Returns PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER for a null out, a
+# response that is not finite and passive, or eps = 0.
+#must_use
+fn nim_impedance(eps_re, eps_im, mu_re, mu_im, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_passive(eps_re, eps_im) & _nim_passive(mu_re, mu_im)) == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (_nim_czero(eps_re, eps_im) == 1) { return PK_ERR_INVALID_PARAMETER; }
+    # sqrt(mu)/sqrt(eps), each principal in the closed first quadrant: the quotient's argument is in
+    # [-pi/4, pi/4], so it is the principal root of mu/eps, without the branch cut a direct
+    # sqrt(mu/eps) would meet when mu/eps rounds to the negative axis.
+    var se[16];
+    var sm[16];
+    _nim_csqrt(eps_re, eps_im, &se);
+    _nim_csqrt(mu_re, mu_im, &sm);
+    _nim_cdiv(load64(&sm), load64(&sm + 8), load64(&se), load64(&se + 8), out);
+    store64(out, _nim_pz(load64(out)));
+    store64(out + 8, _nim_pz(load64(out + 8)));
+    return PK_ERR_NONE;
+}
+
+# The index of a lossless medium with real eps and mu: +sqrt(eps mu) when both are positive,
+# -sqrt(eps mu) when both are negative, 0 when either is 0. NaN when they have opposite signs (a
+# single-negative medium carries no propagating wave) or either is not finite.
+#must_use
+fn nim_index_real(eps, mu) {
+    if ((_nim_finite(eps) & _nim_finite(mu)) == 0) { return _PRK_NAN; }
+    if (((eps & _PRK_ABS) == 0) | ((mu & _PRK_ABS) == 0)) { return 0; }
+    var pe = f64_gt(eps, 0);
+    var pm = f64_gt(mu, 0);
+    if (pe != pm) { return _PRK_NAN; }
+    # sqrt|eps| sqrt|mu|, not sqrt(eps mu): the product under- or overflows for media the index does not.
+    var n = f64_mul(f64_sqrt(f64_abs(eps)), f64_sqrt(f64_abs(mu)));
+    if (pe == 0) { return f64_neg(n); }
+    return n;
+}
+
+# ── Drude and Lorentz responses ────────
+
+# The Drude response eps_inf - wp^2/(w^2 + i gamma w) of a free-electron gas or a wire medium, to
+# out[0], out[1]: Re eps crosses zero near wp/sqrt(eps_inf) and is negative below, Im eps =
+# wp^2 gamma/(w (w^2 + gamma^2)) >= 0. Any frequency unit, the same for all three. Returns
+# PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER for a null out, w not finite and > 0, eps_inf, wp or
+# gamma not finite, or gamma < 0.
+#must_use
+fn nim_drude(omega, eps_inf, omega_p, gamma, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_pos(omega) & _nim_finite(eps_inf) & _nim_finite(omega_p) & _nim_finite(gamma)) == 0) {
+        return PK_ERR_INVALID_PARAMETER;
+    }
+    if (f64_lt(gamma, 0) == 1) { return PK_ERR_INVALID_PARAMETER; }
+    # wp^2/(w^2 + i g w) = (wp/w)^2/(1 + i g/w), scaled by w so no w^2 or w^3 under- or overflows.
+    var r = f64_div(omega_p, omega);
+    var q[16];
+    _nim_cdiv(f64_mul(r, r), 0, F64_ONE, f64_div(gamma, omega), &q);
+    store64(out, f64_sub(eps_inf, load64(&q)));
+    store64(out + 8, _nim_pz(f64_neg(load64(&q + 8))));
+    return PK_ERR_NONE;
+}
+
+# A Lorentz resonance background + strength w0^2/(w0^2 - w^2 - i gamma w), to out[0], out[1]: an
+# eps or a mu. background + strength at w = 0, background as w -> inf, Im >= 0. Re is negative just
+# above w0 when strength is large enough against the damping. Returns PK_ERR_NONE, or
+# PK_ERR_INVALID_PARAMETER for a null out, w not finite and >= 0, w0 not finite and > 0, background,
+# strength or gamma not finite, strength < 0, or gamma < 0. At w = w0 with gamma = 0 the response is
+# infinite: PK_ERR_DIVISION_BY_ZERO.
+#must_use
+fn nim_lorentz(omega, background, strength, omega0, gamma, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_finite(omega) & _nim_pos(omega0) & _nim_finite(background)) == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_finite(strength) & _nim_finite(gamma)) == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((f64_lt(omega, 0) | f64_lt(strength, 0) | f64_lt(gamma, 0)) == 1) { return PK_ERR_INVALID_PARAMETER; }
+    # strength/((1 - x)(1 + x) - i g x), x = w/w0, g = gamma/w0: scaled by w0, so nothing squares a
+    # frequency. Past x = 2^500 the response is the background to 1e-300.
+    var x = f64_div(omega, omega0);
+    if (f64_gt(x, 0x5F30000000000000) == 1) {
+        store64(out, background);
+        store64(out + 8, 0);
+        return PK_ERR_NONE;
+    }
+    var dr = f64_mul(f64_sub(F64_ONE, x), f64_add(F64_ONE, x));
+    var di = f64_neg(f64_mul(f64_div(gamma, omega0), x));
+    if (_nim_czero(dr, di) == 1) { return PK_ERR_DIVISION_BY_ZERO; }
+    var q[16];
+    _nim_cdiv(strength, 0, dr, di, &q);
+    store64(out, f64_add(background, load64(&q)));
+    store64(out + 8, _nim_pz(load64(&q + 8)));
+    return PK_ERR_NONE;
+}
+
+# The effective permeability of a split-ring medium, 1 - F w^2/(w^2 - w0^2 + i gamma w) (Pendry et
+# al. 1999, eq. 21), to out[0], out[1]: 1 at w = 0, 1 - F as w -> inf, and with gamma = 0 negative
+# between the resonance w0 and the magnetic plasma frequency w0/sqrt(1 - F). F is the rings' filling
+# fraction, in [0, 1). Returns PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER for a null out, w not finite
+# and >= 0, w0 not finite and > 0, F outside [0, 1), or gamma not finite and >= 0. At w = w0 with
+# gamma = 0: PK_ERR_DIVISION_BY_ZERO.
+#must_use
+fn nim_srr_permeability(omega, fill, omega0, gamma, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_finite(omega) & _nim_pos(omega0) & _nim_finite(fill) & _nim_finite(gamma)) == 0) {
+        return PK_ERR_INVALID_PARAMETER;
+    }
+    if ((f64_lt(omega, 0) | f64_lt(fill, 0) | f64_ge(fill, F64_ONE) | f64_lt(gamma, 0)) == 1) {
+        return PK_ERR_INVALID_PARAMETER;
+    }
+    # With x = w/w0 and g = gamma/w0: mu = 1 - F x^2/((x - 1)(x + 1) + i g x). Below x = 1 as it
+    # stands; above, divided through by x^2, 1 - F/((1 - 1/x)(1 + 1/x) + i g/x), so nothing overflows
+    # and mu -> 1 - F.
+    var x = f64_div(omega, omega0);
+    var g = f64_div(gamma, omega0);
+    var nr = 0;
+    var dr = 0;
+    var di = 0;
+    if (f64_le(x, F64_ONE) == 1) {
+        nr = f64_mul(fill, f64_mul(x, x));
+        dr = f64_mul(f64_sub(x, F64_ONE), f64_add(x, F64_ONE));
+        di = f64_mul(g, x);
+    } else {
+        var u = f64_div(F64_ONE, x);
+        nr = fill;
+        dr = f64_mul(f64_sub(F64_ONE, u), f64_add(F64_ONE, u));
+        di = f64_mul(g, u);
+    }
+    if (_nim_czero(dr, di) == 1) { return PK_ERR_DIVISION_BY_ZERO; }
+    var q[16];
+    _nim_cdiv(nr, 0, dr, di, &q);
+    store64(out, f64_sub(F64_ONE, load64(&q)));
+    store64(out + 8, _nim_pz(f64_neg(load64(&q + 8))));
+    return PK_ERR_NONE;
+}
+
+# ── Refraction and reflection ────────
+
+# Snell's law with signed indices, n1 sin(theta1) = n2 sin(theta2): theta2 has the opposite sign
+# to theta1 when one index is negative (negative refraction). Angles are the rays' (the energy's),
+# in radians, theta1 in [-pi/2, pi/2]. NaN with PK_ERR_TIR beyond the critical angle, or
+# PK_ERR_INVALID_INDEX for an index that is 0 or not finite, or PK_ERR_INVALID_ANGLE for theta1
+# outside [-pi/2, pi/2] or not finite.
+#must_use
+fn nim_snell(n1, n2, theta1, err_out) {
+    store64(err_out, PK_ERR_NONE);
+    if ((_nim_finite(n1) & _nim_finite(n2)) == 0) {
+        store64(err_out, PK_ERR_INVALID_INDEX);
+        return _PRK_NAN;
+    }
+    if (((n1 & _PRK_ABS) == 0) | ((n2 & _PRK_ABS) == 0)) {
+        store64(err_out, PK_ERR_INVALID_INDEX);
+        return _PRK_NAN;
+    }
+    if ((_nim_finite(theta1) == 0) | f64_gt(f64_abs(theta1), F64_PI_2)) {
+        store64(err_out, PK_ERR_INVALID_ANGLE);
+        return _PRK_NAN;
+    }
+    var s = f64_div(f64_mul(n1, _prk_sin(theta1)), n2);
+    if (f64_gt(f64_abs(s), F64_ONE) == 1) {
+        store64(err_out, PK_ERR_TIR);
+        return _PRK_NAN;
+    }
+    return _nim_pz(ganita_f64_asin(s));
+}
+
+# The Fresnel coefficients of the interface from a lossless medium (eps1, mu1 real, of one sign, so
+# double positive or double negative) into a passive medium (eps2, mu2 complex), for a ray at theta
+# in [0, pi/2) from the normal, written to a NimFresnel the caller owns (see the header for the
+# conventions). Beyond the critical angle, or into a single-negative medium, q2 is imaginary and
+# R = 1, T = 0, with the phases of total reflection. Returns PK_ERR_NONE; PK_ERR_INVALID_PARAMETER
+# for a null out, eps1 or mu1 zero, of opposite signs or not finite, a medium 2 that is not finite
+# and passive, or eps2 = 0 or mu2 = 0; PK_ERR_INVALID_ANGLE for theta outside [0, pi/2); and
+# PK_ERR_DIVISION_BY_ZERO where Y1 + Y2 = 0 for s or p (a matched surface plasmon or its magnetic
+# twin, where the interface has a pole). out is untouched on a refusal.
+#must_use
+fn nim_fresnel(eps1, mu1, eps2_re, eps2_im, mu2_re, mu2_im, theta, out) {
+    _prk_trace("nim_fresnel");
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    var n1 = nim_index_real(eps1, mu1);
+    if ((_nim_finite(n1) == 0) | ((n1 & _PRK_ABS) == 0)) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_passive(eps2_re, eps2_im) & _nim_passive(mu2_re, mu2_im)) == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_czero(eps2_re, eps2_im) | _nim_czero(mu2_re, mu2_im)) == 1) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_finite(theta) == 0) | f64_lt(theta, 0) | f64_ge(theta, F64_PI_2)) { return PK_ERR_INVALID_ANGLE; }
+    var kx = f64_mul(n1, _prk_sin(theta));
+    var q1 = f64_mul(n1, _prk_cos(theta));       # < 0 in a double-negative medium 1
+    var ys1 = f64_div(q1, mu1);                  # > 0 either way
+    var yp1 = f64_div(q1, eps1);
+    var q2[16];
+    _nim_kz(eps2_re, eps2_im, mu2_re, mu2_im, kx, &q2);
+    var ys2[16];
+    var yp2[16];
+    _nim_cdiv(load64(&q2), load64(&q2 + 8), mu2_re, mu2_im, &ys2);
+    _nim_cdiv(load64(&q2), load64(&q2 + 8), eps2_re, eps2_im, &yp2);
+    var ssr = f64_add(ys1, load64(&ys2));
+    var ssi = load64(&ys2 + 8);
+    var spr = f64_add(yp1, load64(&yp2));
+    var spi = load64(&yp2 + 8);
+    if ((_nim_czero(ssr, ssi) | _nim_czero(spr, spi)) == 1) { return PK_ERR_DIVISION_BY_ZERO; }
+    var rs[16];
+    var rp[16];
+    var ts[16];
+    var th[16];
+    _nim_cdiv(f64_sub(ys1, load64(&ys2)), f64_neg(load64(&ys2 + 8)), ssr, ssi, &rs);
+    _nim_cdiv(f64_sub(yp1, load64(&yp2)), f64_neg(load64(&yp2 + 8)), spr, spi, &rp);
+    _nim_cdiv(f64_mul(F64_TWO, ys1), 0, ssr, ssi, &ts);
+    _nim_cdiv(f64_mul(F64_TWO, yp1), 0, spr, spi, &th);
+    # t_p (E) = t_H z2/z1. z1 = mu1/n1 for the lossless medium 1 (> 0).
+    var z2[16];
+    var zc = nim_impedance(eps2_re, eps2_im, mu2_re, mu2_im, &z2);
+    var z1 = f64_div(mu1, n1);
+    var tp[16];
+    _nim_cmul(load64(&th), load64(&th + 8), f64_div(load64(&z2), z1), f64_div(load64(&z2 + 8), z1), &tp);
+    var trs = f64_add(f64_mul(load64(&ts), load64(&ts)), f64_mul(load64(&ts + 8), load64(&ts + 8)));
+    var trh = f64_add(f64_mul(load64(&th), load64(&th)), f64_mul(load64(&th + 8), load64(&th + 8)));
+    # A medium far out of range (eps mu past 1e308) leaves NaN in the arithmetic: refuse, out untouched.
+    var fin = _nim_finite(load64(&rs)) & _nim_finite(load64(&rs + 8)) & _nim_finite(load64(&rp));
+    fin = fin & _nim_finite(load64(&rp + 8)) & _nim_finite(load64(&ts)) & _nim_finite(load64(&ts + 8));
+    fin = fin & _nim_finite(load64(&tp)) & _nim_finite(load64(&tp + 8)) & _nim_finite(trs) & _nim_finite(trh);
+    if (fin == 0) { return PK_ERR_INVALID_PARAMETER; }
+    NimFresnel_set_rs_re(out, _nim_pz(load64(&rs)));
+    NimFresnel_set_rs_im(out, _nim_pz(load64(&rs + 8)));
+    NimFresnel_set_rp_re(out, _nim_pz(load64(&rp)));
+    NimFresnel_set_rp_im(out, _nim_pz(load64(&rp + 8)));
+    NimFresnel_set_ts_re(out, _nim_pz(load64(&ts)));
+    NimFresnel_set_ts_im(out, _nim_pz(load64(&ts + 8)));
+    NimFresnel_set_tp_re(out, _nim_pz(load64(&tp)));
+    NimFresnel_set_tp_im(out, _nim_pz(load64(&tp + 8)));
+    NimFresnel_set_refl_s(out, f64_add(f64_mul(load64(&rs), load64(&rs)), f64_mul(load64(&rs + 8), load64(&rs + 8))));
+    NimFresnel_set_refl_p(out, f64_add(f64_mul(load64(&rp), load64(&rp)), f64_mul(load64(&rp + 8), load64(&rp + 8))));
+    NimFresnel_set_trans_s(out, _nim_pz(f64_mul(f64_div(load64(&ys2), ys1), trs)));
+    NimFresnel_set_trans_p(out, _nim_pz(f64_mul(f64_div(load64(&yp2), yp1), trh)));
+    return PK_ERR_NONE;
+}
+
+# ── The Veselago-Pendry flat lens ────────
+
+# sinh(b) for b >= 0, to full relative precision: the series below 0.1, where e^b - e^-b cancels.
+fn _nim_sinh(b) {
+    if (f64_lt(b, _fd_nim(1, 10)) == 1) {
+        var b2 = f64_mul(b, b);
+        # b (1 + b^2/6 (1 + b^2/20 (1 + b^2/42 (1 + b^2/72)))), to b^9.
+        var p = f64_add(F64_ONE, f64_div(b2, f64_from(72)));
+        p = f64_add(F64_ONE, f64_mul(f64_div(b2, f64_from(42)), p));
+        p = f64_add(F64_ONE, f64_mul(f64_div(b2, f64_from(20)), p));
+        p = f64_add(F64_ONE, f64_mul(f64_div(b2, f64_from(6)), p));
+        return f64_mul(b, p);
+    }
+    return f64_mul(F64_HALF, f64_sub(_prk_exp(b), _prk_exp(f64_neg(b))));
+}
+
+# a/b as an f64.
+fn _fd_nim(a, b) { return f64_div(f64_from(a), f64_from(b)); }
+
+# sinc(phi) = sin(phi)/phi for a complex phi = a + ib with 0 <= b <= 700, to out[0], out[1]: 1 at 0,
+# by its series below |phi| = 2^-8.
+fn _nim_csinc(a, b, out) {
+    if (f64_lt(f64_add(f64_mul(a, a), f64_mul(b, b)), 0x3EF0000000000000) == 1) {      # |phi|^2 < 2^-16
+        # 1 - z/6 + z^2/120 - z^3/5040, z = phi^2.
+        var zr = f64_mul(f64_sub(a, b), f64_add(a, b));
+        var zi = f64_mul(f64_mul(F64_TWO, a), b);
+        var pr = f64_neg(f64_div(F64_ONE, f64_from(5040)));
+        var pi = 0;
+        var t[16];
+        _nim_cmul(pr, pi, zr, zi, &t);
+        pr = f64_add(load64(&t), f64_div(F64_ONE, f64_from(120)));
+        pi = load64(&t + 8);
+        _nim_cmul(pr, pi, zr, zi, &t);
+        pr = f64_sub(load64(&t), f64_div(F64_ONE, f64_from(6)));
+        pi = load64(&t + 8);
+        _nim_cmul(pr, pi, zr, zi, &t);
+        store64(out, f64_add(load64(&t), F64_ONE));
+        store64(out + 8, load64(&t + 8));
+        return 0;
+    }
+    # sin(a + ib) = sin a cosh b + i cos a sinh b
+    var sh = _nim_sinh(b);
+    var ch = f64_mul(F64_HALF, f64_add(_prk_exp(b), _prk_exp(f64_neg(b))));
+    _nim_cdiv(f64_mul(_prk_sin(a), ch), f64_mul(_prk_cos(a), sh), a, b, out);
+    return 0;
+}
+
+# THE SLAB, in the form that does not cancel. With phi = q2 k0 d, m = mu (TE) or eps (TM), S = Y1 + Y2
+# and P = Y1^2 - Y2^2, the Airy form above is exactly
+#   t = 1/den,   den = e^(i phi) - (i/2)(S^2/Y1) m k0d sinc(phi),
+#   r = -(i/2)(P/Y1) m k0d sinc(phi)/den,
+# from (Y1 + Y2)^2 e^-1 - (Y1 - Y2)^2 e = 4 Y1 Y2 (cos phi - (i/2)(Y1/Y2 + Y2/Y1) sin phi) and
+# sin(phi)/Y2 = m k0d sinc(phi). It never divides by Y2, so q2 = 0 (eps mu = kx^2) is no special case:
+# den -> 1 - i Y1 m k0d/2. And at the lens S is 0, so den = e^(i phi) exactly and t = e^(-i phi).
+# ⛔ 2.15.2's review: S formed as Y1 + Y2 is ulps, not 0, at the lens, because q1 and q2 round
+# differently; at kx = 22.63, k0d = 2 that gave T = -8.6e-8 for a perfect lens, as success. So the
+# small one of Y1 +- Y2 is made from P, which is exact there:
+#   mu^2 P = mu (mu - eps) - kx^2 (mu - 1)(mu + 1)   (TE),  eps and mu exchanged for TM,
+# 0 at eps = mu = -1, and kx^2 (mu - 1)(i delta)/mu^2 to full precision at eps = mu = -1 + i delta.
+# Writes t, r and the lens transfer T = t e^(i q1 k0d) to out[0..5]; t and T may be infinite. Returns
+# PK_ERR_NONE or PK_ERR_DIVISION_BY_ZERO (a pole: den = 0, or |Im phi| past 700 with S != 0, where
+# sinh leaves the double range). The caller has screened the arguments.
+fn _nim_slab_core(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out) {
+    var mr = mu_re;
+    var mi = mu_im;
+    var or2 = eps_re;
+    var oi2 = eps_im;
+    if (pol == NIM_TM) {
+        mr = eps_re;
+        mi = eps_im;
+        or2 = mu_re;
+        oi2 = mu_im;
+    }
+    var q1[16];
+    _nim_csqrt(f64_mul(f64_sub(F64_ONE, kx), f64_add(F64_ONE, kx)), 0, &q1);
+    var q2[16];
+    _nim_kz(eps_re, eps_im, mu_re, mu_im, kx, &q2);
+    var y1r = load64(&q1);
+    var y1i = load64(&q1 + 8);
+    var y2[16];
+    _nim_cdiv(load64(&q2), load64(&q2 + 8), mr, mi, &y2);
+    # m^2 P = m (m - o) - kx^2 (m - 1)(m + 1), o the other response.
+    var t1[16];
+    var t2[16];
+    _nim_cmul(mr, mi, f64_sub(mr, or2), f64_sub(mi, oi2), &t1);
+    _nim_cmul(f64_sub(mr, F64_ONE), mi, f64_add(mr, F64_ONE), mi, &t2);
+    var k2 = f64_mul(kx, kx);
+    var m2[16];
+    _nim_cmul(mr, mi, mr, mi, &m2);
+    var pp[16];
+    _nim_cdiv(f64_sub(load64(&t1), f64_mul(k2, load64(&t2))), f64_sub(load64(&t1 + 8), f64_mul(k2, load64(&t2 + 8))),
+      load64(&m2), load64(&m2 + 8), &pp);
+    var pr = load64(&pp);
+    var pi = load64(&pp + 8);
+    # S = Y1 + Y2: directly when it is the larger of Y1 +- Y2, else P/(Y1 - Y2).
+    var ar = f64_add(y1r, load64(&y2));
+    var ai = f64_add(y1i, load64(&y2 + 8));
+    var br = f64_sub(y1r, load64(&y2));
+    var bi = f64_sub(y1i, load64(&y2 + 8));
+    var sr = ar;
+    var si = ai;
+    if (f64_lt(ganita_f64_hypot(ar, ai), ganita_f64_hypot(br, bi)) == 1) {
+        var sq[16];
+        _nim_cdiv(pr, pi, br, bi, &sq);
+        sr = load64(&sq);
+        si = load64(&sq + 8);
+    }
+    var phr = f64_mul(load64(&q2), k0d);
+    var phi = f64_mul(load64(&q2 + 8), k0d);          # >= 0
+    # e1 = e^(i q1 k0d), |e1| <= 1.
+    var g1 = _prk_exp(f64_neg(f64_mul(y1i, k0d)));
+    var e1r = f64_mul(g1, _prk_cos(f64_mul(y1r, k0d)));
+    var e1i = f64_mul(g1, _prk_sin(f64_mul(y1r, k0d)));
+    if (_nim_czero(sr, si) == 1) {
+        # The lens: t = e^(-i phi), r = 0, T = e^(i (q1 - q2) k0d).
+        var gp = _prk_exp(phi);
+        store64(out, _nim_pz(f64_mul(gp, _prk_cos(phr))));
+        store64(out + 8, _nim_pz(f64_neg(f64_mul(gp, _prk_sin(phr)))));
+        store64(out + 16, 0);
+        store64(out + 24, 0);
+        var dr = f64_mul(f64_sub(y1r, load64(&q2)), k0d);
+        var dg = _prk_exp(f64_neg(f64_mul(f64_sub(y1i, load64(&q2 + 8)), k0d)));
+        store64(out + 32, _nim_pz(f64_mul(dg, _prk_cos(dr))));
+        store64(out + 40, _nim_pz(f64_mul(dg, _prk_sin(dr))));
+        return PK_ERR_NONE;
+    }
+    if (f64_gt(phi, f64_from(700)) == 1) { return PK_ERR_DIVISION_BY_ZERO; }
+    if (_nim_czero(y1r, y1i) == 1) {
+        # Grazing in vacuum (kx = 1), the slab not invisible: nothing enters. t = 0, r = -1.
+        store64(out, 0);
+        store64(out + 8, 0);
+        store64(out + 16, f64_neg(F64_ONE));
+        store64(out + 24, 0);
+        store64(out + 32, 0);
+        store64(out + 40, 0);
+        return PK_ERR_NONE;
+    }
+    var sc[16];
+    _nim_csinc(phr, phi, &sc);
+    # w = (i/2) m k0d sinc(phi)
+    var ms[16];
+    _nim_cmul(mr, mi, load64(&sc), load64(&sc + 8), &ms);
+    var hk = f64_mul(F64_HALF, k0d);
+    var wr = f64_neg(f64_mul(hk, load64(&ms + 8)));
+    var wi = f64_mul(hk, load64(&ms));
+    # den = e^(i phi) - w S^2/Y1
+    var s2[16];
+    _nim_cmul(sr, si, sr, si, &s2);
+    var s2y[16];
+    _nim_cdiv(load64(&s2), load64(&s2 + 8), y1r, y1i, &s2y);
+    var ws[16];
+    _nim_cmul(wr, wi, load64(&s2y), load64(&s2y + 8), &ws);
+    var ge = _prk_exp(f64_neg(phi));
+    var der = f64_sub(f64_mul(ge, _prk_cos(phr)), load64(&ws));
+    var dei = f64_sub(f64_mul(ge, _prk_sin(phr)), load64(&ws + 8));
+    if (_nim_czero(der, dei) == 1) { return PK_ERR_DIVISION_BY_ZERO; }
+    if ((_nim_finite(der) & _nim_finite(dei)) == 0) { return PK_ERR_DIVISION_BY_ZERO; }
+    var t[16];
+    _nim_cdiv(F64_ONE, 0, der, dei, &t);
+    # r = -w (P/Y1)/den
+    var py[16];
+    _nim_cdiv(pr, pi, y1r, y1i, &py);
+    var wp[16];
+    _nim_cmul(wr, wi, load64(&py), load64(&py + 8), &wp);
+    var rr[16];
+    _nim_cdiv(f64_neg(load64(&wp)), f64_neg(load64(&wp + 8)), der, dei, &rr);
+    var tt[16];
+    _nim_cmul(load64(&t), load64(&t + 8), e1r, e1i, &tt);
+    store64(out, _nim_pz(load64(&t)));
+    store64(out + 8, _nim_pz(load64(&t + 8)));
+    store64(out + 16, _nim_pz(load64(&rr)));
+    store64(out + 24, _nim_pz(load64(&rr + 8)));
+    store64(out + 32, _nim_pz(load64(&tt)));
+    store64(out + 40, _nim_pz(load64(&tt + 8)));
+    return PK_ERR_NONE;
+}
+
+# The argument screen nim_slab and pendry_lens_transfer share; PK_ERR_NONE when they may proceed.
+fn _nim_slab_args(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_passive(eps_re, eps_im) & _nim_passive(mu_re, mu_im) & _nim_finite(kx)) == 0) {
+        return PK_ERR_INVALID_PARAMETER;
+    }
+    if ((pol != NIM_TE) & (pol != NIM_TM)) { return PK_ERR_INVALID_PARAMETER; }
+    if ((_nim_finite(k0d) == 0) | f64_lt(k0d, 0)) { return PK_ERR_INVALID_FOCAL; }
+    if ((pol == NIM_TE) & _nim_czero(mu_re, mu_im)) { return PK_ERR_INVALID_PARAMETER; }
+    if ((pol == NIM_TM) & _nim_czero(eps_re, eps_im)) { return PK_ERR_INVALID_PARAMETER; }
+    return PK_ERR_NONE;
+}
+
+# The slab's transmission t and reflection r for a plane wave of transverse wavevector kx (units of
+# k0; |kx| > 1 is evanescent in the vacuum around it), polarization NIM_TE or NIM_TM, slab
+# (eps, mu) and thickness k0 d, to out[0..3] as t_re, t_im, r_re, r_im (see the header, and
+# _nim_slab_core for the form it is computed in). For a lossless slab and |kx| < 1,
+# |r|^2 + |t|^2 = 1. Returns PK_ERR_NONE; PK_ERR_INVALID_PARAMETER for a null out, a slab that is not
+# finite and passive, mu = 0 (TE) or eps = 0 (TM), kx not finite, or pol not NIM_TE or NIM_TM;
+# PK_ERR_INVALID_FOCAL for k0 d not finite and >= 0; and PK_ERR_DIVISION_BY_ZERO at a pole of the
+# slab (a guided mode of a lossless one), or where t leaves the double range: at the lens t =
+# e^(kappa k0 d), past kappa k0 d = 709, and elsewhere |Im q2| k0 d past 700. out is untouched on a
+# refusal.
+#must_use
+fn nim_slab(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out) {
+    var rc = _nim_slab_args(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out);
+    if (rc != PK_ERR_NONE) { return rc; }
+    var c[48];
+    rc = _nim_slab_core(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, &c);
+    if (rc != PK_ERR_NONE) { return rc; }
+    for (var i = 0; i < 4; i = i + 1) {
+        if (_nim_finite(load64(&c + i * 8)) == 0) { return PK_ERR_DIVISION_BY_ZERO; }
+    }
+    for (var j = 0; j < 4; j = j + 1) { store64(out + j * 8, load64(&c + j * 8)); }
+    return PK_ERR_NONE;
+}
+
+# The flat lens's transfer function T = t e^(i q1 k0 d), q1 = sqrt(1 - kx^2): the field at an image
+# plane a distance b behind the slab from a unit plane wave at a source plane a in front, a + b = d,
+# to out[0], out[1]. 1 at every kx for eps = mu = -1 without loss (Pendry 2000), the perfect image,
+# however large kappa k0 d: there T is formed as e^(i (q1 - q2) k0 d), never as an overflowing t times
+# an underflowing e^(i q1 k0 d). With eps = mu = -1 + i delta it falls to about 1/2 at kx = k_max
+# (see pendry_resolution_limit). Arguments and returns as nim_slab, except that a T that is finite is
+# returned where t itself would overflow.
+#must_use
+fn pendry_lens_transfer(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out) {
+    _prk_trace("pendry_lens_transfer");
+    var rc = _nim_slab_args(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, out);
+    if (rc != PK_ERR_NONE) { return rc; }
+    var c[48];
+    rc = _nim_slab_core(eps_re, eps_im, mu_re, mu_im, kx, k0d, pol, &c);
+    if (rc != PK_ERR_NONE) { return rc; }
+    if ((_nim_finite(load64(&c + 32)) & _nim_finite(load64(&c + 40))) == 0) { return PK_ERR_DIVISION_BY_ZERO; }
+    store64(out, load64(&c + 32));
+    store64(out + 8, load64(&c + 40));
+    return PK_ERR_NONE;
+}
+
+# The largest transverse wavevector a lossy lens of eps = mu = -1 + i delta and thickness d
+# transfers, k_max = ln(2/delta)/d, where its transfer function is about 1/2 (Smith et al. 2003):
+# the image resolves features down to about 2 pi/k_max. In inverse units of d. Asymptotic in kx >> k0
+# and small delta: at delta = 1e-3 and k0 d = 2 (k_max = 3.8 k0) |T(k_max)| is 0.60, and for a slab
+# thick enough that k_max < k0 the estimate is meaningless (the lens then resolves nothing below the
+# diffraction limit). NaN unless delta is in (0, 2) and d is finite and > 0.
+#must_use
+fn pendry_resolution_limit(delta, thickness) {
+    if ((_nim_pos(delta) & _nim_pos(thickness)) == 0) { return _PRK_NAN; }
+    if (f64_ge(delta, F64_TWO) == 1) { return _PRK_NAN; }
+    return f64_div(f64_ln(f64_div(F64_TWO, delta)), thickness);
+}
+
+# Where a slab of index n < 0 and thickness d, in vacuum, images a point a in front of it: d/|n| - a
+# behind its back face, paraxially, and exactly at n = -1 (see the header). Negative when a > d/|n|:
+# the rays leave still diverging and the image is virtual, that far before the back face. NaN unless
+# d is finite and > 0, a finite and >= 0, and n finite and < 0.
+#must_use
+fn veselago_image_distance(thickness, source_distance, n) {
+    if ((_nim_pos(thickness) & _nim_finite(source_distance) & _nim_finite(n)) == 0) { return _PRK_NAN; }
+    if ((f64_lt(source_distance, 0) | f64_ge(n, 0)) == 1) { return _PRK_NAN; }
+    return _nim_pz(f64_sub(f64_div(thickness, f64_abs(n)), source_distance));
+}
+
+# The depth inside the slab of its first, internal focus of a point a in front: a |n|, paraxially,
+# exactly at n = -1. It lies within the slab when a |n| <= d. NaN unless a is finite and >= 0 and n
+# finite and < 0.
+#must_use
+fn veselago_internal_focus(source_distance, n) {
+    if ((_nim_finite(source_distance) & _nim_finite(n)) == 0) { return _PRK_NAN; }
+    if ((f64_lt(source_distance, 0) | f64_ge(n, 0)) == 1) { return _PRK_NAN; }
+    return _nim_pz(f64_mul(source_distance, f64_abs(n)));
+}
