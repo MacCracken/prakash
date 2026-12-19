@@ -50,7 +50,7 @@ stdlib = [
 
 [deps.prakash]
 git     = "https://github.com/MacCracken/prakash.git"
-tag     = "2.15.2"
+tag     = "2.15.3"
 modules = ["dist/prakash.cyr"]        # math-only core (no TLS, no hisab)
 # The core compiles warning-free with no hisab: everything in prakash is
 # self-contained except the 2D-FFT surface (diffraction_pattern_2d,

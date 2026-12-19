@@ -217,7 +217,7 @@ fn _cie1931() {
     store64(t + 480, 0x3FB87BDCF0307F24);
     store64(t + 488, 0x3FC1CB6848BEB5B3);
     store64(t + 496, 0x3FEA03AFB7E90FF9);
-    store64(t + 504, 0x3FADB37C99AE924F);
+    store64(t + 504, 0x3FADAB9F559B3D08);
     store64(t + 512, 0x3FC5AB9F559B3D08);
     store64(t + 520, 0x3FE3B7E90FF97247);
     store64(t + 528, 0x3FA0639D5E4A3832);
@@ -1214,7 +1214,7 @@ fn _illum_d65_data() {
     store64(t + 392, 0x40555F5C28F5C28F);
     store64(t + 400, 0x4054D28F5C28F5C3);
     store64(t + 408, 0x4054DF5C28F5C28F);
-    store64(t + 416, 0x4054EC28F5C28F5C);
+    store64(t + 416, 0x4054ECCCCCCCCCCD);
     store64(t + 424, 0x4054770A3D70A3D7);
     store64(t + 432, 0x405401EB851EB852);
     store64(t + 440, 0x405407AE147AE148);
@@ -1284,7 +1284,7 @@ fn _illum_d50_data() {
     store64(t + 232, 0x4058E70A3D70A3D7);
     store64(t + 240, 0x4059866666666666);
     store64(t + 248, 0x40595B851EB851EC);
-    store64(t + 256, 0x4059300000000000);
+    store64(t + 256, 0x405930A3D70A3D71);
     store64(t + 264, 0x4059628F5C28F5C3);
     store64(t + 272, 0x4059947AE147AE14);
     store64(t + 280, 0x40594A3D70A3D70A);

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [2.15.3] - 2026-12-18 — three cells of the standard tables
+
+Found by tara's optics bridge, which compared the CIE 1931 table with the CIE's own data file before standing on it.
+Every standard table prakash carries was then compared the same way, 22 of them. Toolchain unchanged, cyrius 6.7.18.
+
+Suite **14,647 → 14,653 assertions across 42 suites**, 0 failed. `deps --verify` 114/114; `#must_use` 587, 0 lost.
+
+### Fixed — three cells are now the CIE's
+- **`cie_1931_table`, x̄ at 485 nm: 0.05801 → 0.05795** (the CIE has 0.05795001). Every colour on the 1931 observer
+  moves a little: the chromaticity x of a 5,772 K black body by 6 × 10⁻⁷.
+- **`illuminant_d65` at 640 nm: 83.69 → 83.70** (83.6992).
+- **`illuminant_d50` at 540 nm: 100.75 → 100.76** (100.755).
+- No test could see them: the sums, the landmark values and the colour temperatures pass with either value. Every cell
+  of the three tables is pinned by a digest now, and these three by value.
+
+### Checked — the other nineteen tables hold
+- CIE 1964, CIE 2015 at 2° and 10°, V(λ), V′(λ), S₀ to S₂, F2, F11 and the eight test colours: each cell is the CIE's
+  published value, or that value rounded. The CIE 2015 tables have no row below 390 nm to compare with.
+
 ## [2.15.2] - 2026-11-08 — consumer-clean bundles, nonlinear optics, negative-index media, the CIE 2006 observer
 
 Two pieces of work in one release, as asked:
