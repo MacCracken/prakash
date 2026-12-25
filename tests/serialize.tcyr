@@ -303,7 +303,13 @@ test_group("2.15.1 serialize domain");
 var _se = 0;
 var _t1 = "{\"r\":1e400,\"g\":0,\"b\":0}";
 var _r1 = rgb_from_json(_t1, strlen(_t1), &_se);
-assert_eq(_se, PK_ERR_INVALID_PARAMETER, "a literal past the double range is refused (1e400 decoded as +inf)");
+# 2.16.0: bayan 1.11.2 (cyrius 6.7.19) refuses the document itself, as serde_json does, so the code is PK_ERR_PARSE
+# where 2.15.1 to 2.15.3 pinned PK_ERR_INVALID_PARAMETER. Below 6.7.19 the literal still parses to +inf and _ser_fin
+# refuses it, which the two rows after this one hold.
+assert_eq(_se, PK_ERR_PARSE, "a literal past the double range is refused (1e400 decoded as +inf)");
+_se = PK_ERR_NONE;
+assert_eq(_ser_fin(0x7FF0000000000000, &_se), 0, "_ser_fin: +inf is no number");
+assert_eq(_se, PK_ERR_INVALID_PARAMETER, "... INVALID_PARAMETER");
 assert(_r1 == 0, "... no Rgb");
 var _t2 = "{\"start_nm\":380,\"step_nm\":0,\"values\":[1,2,3]}";
 assert(spd_from_json(_t2, strlen(_t2), &_se) == 0, "SPD with step 0 refused (every spd_at was NaN)");
@@ -343,4 +349,33 @@ assert(medium_to_json(_mm) == 0, "medium_to_json of a null name: 0, not a read o
 var _pn = prescription_new("p");
 Prescription_set_name(_pn, 0);
 assert(prescription_to_json(_pn) == 0, "prescription_to_json of a null name: 0");
+
+# ── 2.16.0: every JSON integer is a number ────────
+# bayan 1.11.2 gave the integers from 2^63 to 2^64 - 1 a tag of their own, and the decoders took it for a wrong type.
+test_group("2.16.0 integers past i64");
+var _u16 = "{\"r\":9223372036854775807,\"g\":9223372036854775808,\"b\":18446744073709551616}";
+var _uc = rgb_from_json(_u16, strlen(_u16), &_se);
+assert_eq(_se, PK_ERR_NONE, "2^63 - 1, 2^63 and 2^64 all decode");
+if (_uc != 0) {
+    assert_eq(Rgb_r(_uc), 0x43E0000000000000, "2^63 - 1 is the nearest double, 2^63");
+    assert_eq(Rgb_g(_uc), 0x43E0000000000000, "2^63");
+    assert_eq(Rgb_b(_uc), 0x43F0000000000000, "2^64");
+}
+var _u17 = "{\"start_nm\":380,\"step_nm\":5,\"values\":[1,18446744073709551615,-3]}";
+var _us = spd_from_json(_u17, strlen(_u17), &_se);
+assert_eq(_se, PK_ERR_NONE, "an SPD sample of 2^64 - 1 decodes");
+if (_us != 0) {
+    assert_eq(load64(Spd_values(_us) + 8), 0x43F0000000000000, "... to the nearest double, 2^64");
+    assert_eq(load64(Spd_values(_us) + 16), 0xC008000000000000, "... beside a -3");
+}
+var _u18 = "{\"start_nm\":380,\"step_nm\":5,\"values\":[1,true,3]}";
+assert(spd_from_json(_u18, strlen(_u18), &_se) == 0, "a true among the samples is still refused");
+assert_eq(_se, PK_ERR_INVALID_PARAMETER, "... INVALID_PARAMETER");
+var _u19a = "{\"name\":\"x\",\"surfaces\":[{\"radius\":9223372036854775808,\"thickness\":5.0,";
+var _u19s = str_cat(str_from(_u19a), str_from("\"n_after\":1.5,\"aperture_radius\":10.0}],\"n_initial\":1.0}"));
+var _u19 = prescription_from_json(str_data(_u19s), str_len(_u19s), &_se);
+assert_eq(_se, PK_ERR_NONE, "a surface radius of 2^63 decodes");
+if (_u19 != 0) {
+    assert_eq(PrescriptionSurface_radius(vec_get(Prescription_surfaces(_u19), 0)), 0x43E0000000000000, "... to 2^63");
+}
 var r = assert_summary();

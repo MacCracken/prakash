@@ -25,15 +25,16 @@
 # production dep: hisab's own requires block supplied math and ganita, and its
 # [deps.sakshi] supplied sakshi, so the generator derived `bayan` alone for the core,
 # FALSE for a consumer without hisab. 2.15.2 made hisab `scope = "test"`, which
-# distlib never sees, and the generator now derives, without hisab, at cyrius 6.7.18:
-#     dist/prakash.deps      = math sakshi ganita string alloc vec fnptr bayan str
+# distlib never sees, and the generator derives, without hisab, at cyrius 6.7.24 (the
+# same leaves as at 6.7.18):
+#     dist/prakash.deps      = math sakshi bayan ganita string alloc vec fnptr str
 #     dist/prakash-fft.deps  = the same + result
-#     dist/prakash-ai.deps   = math sakshi sandhi ganita string alloc vec fnptr bayan str fmt
+#     dist/prakash-ai.deps   = math sakshi bayan sandhi ganita string alloc vec fnptr str fmt
 # That is true AT THE PIN, and the `# Requires` block it writes now lets
 # `include "dist/prakash.cyr"` compile on its own (scripts/check-consumer-link.sh,
 # check 3). It is still not what this file publishes, for a reason that is new:
 #
-#   THE FIXPOINT IS THE PINNED SNAPSHOT'S INCLUDE CLOSURE. At 6.7.18 bayan's own
+#   THE FIXPOINT IS THE PINNED SNAPSHOT'S INCLUDE CLOSURE. At 6.7.24 bayan's own
 #   requires block pulls in syscalls, io, result and fmt, so the fixpoint never needs
 #   to name them. A consumer on an older snapshot does: measured with
 #   `scripts/check-consumer-link.sh --root ~/.cyrius/versions/6.6.13 <its cycc>`,

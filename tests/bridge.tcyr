@@ -61,6 +61,16 @@ var ext = br_visibility_to_extinction(f64_from(20));
 assert(f64_gt(ext, Z), "extinction > 0");
 assert(f64_lt(ext, _fd(1, 1000)), "extinction < 0.001");
 assert_eq(br_visibility_to_extinction(Z), 0, "visibility 0 -> 0");
+# The value itself: 3.912/20,000 m, Koschmieder at a contrast of 2%, so e^(-ext V) = 0.02. A 5% range (the
+# WMO's) is reached by passing 1.306 times it: ln(20) = 2.9957 against 3.912/1.306 = 2.9954.
+_assert_near(ext, _fd(1956, 10000000), _fd(1, 1000000000000), "20 km -> 1.956e-4 /m");
+_assert_near(_prk_exp(f64_neg(f64_mul(ext, f64_from(20000)))), _fd(2, 100), _fd(1, 10000),
+  "... 2% is left after 20 km");
+_assert_near(_prk_exp(f64_neg(f64_mul(br_visibility_to_extinction(f64_mul(f64_from(20), _fd(1306, 1000))),
+        f64_from(20000)))), _fd(5, 100), _fd(1, 10000), "1.306 x a 5% range of 20 km: 5% is left after 20 km");
+# ISA at 3,000 m: 0.90925 kg/m^3, 0.74225 of sea level (the pressure's ratio there is 0.69204).
+_assert_near(br_density_to_rayleigh_scale(_fd(90925, 100000)), _fd(74225, 100000), _fd(1, 100000),
+  "3,000 m: the density's ratio");
 
 # ── 2.15.1: an unknown spectral class is not G; B-V outside the formula's domain ────────
 test_group("2.15.1 stellar domain");
@@ -76,4 +86,28 @@ var _bve = br_color_index_to_temperature(_fd(0 - 674, 1000));
 assert(f64_eq(_bve, _bve) == 0, "B-V = -0.674, past the pole: NaN");
 _assert_near(br_color_index_to_temperature(_fd(65, 100)), 0x40B6926C79A39FAA, _fd(1, 1000000000),
   "the Sun, B-V = 0.65: 5778.42 K (Ballesteros)");
+
+# ── 2.16.0: the temperature colour is correctly rounded, and is the fit's ────────
+# Exact values at 70 digits from Helland's published coefficients, rounded once (tests/spectral_core.tcyr has the
+# whole table, for color_temperature_to_rgb).
+test_group("2.16.0 stellar colour, correctly rounded");
+fn _st_row(k, r, g, b, name) {
+    assert_eq(br_stellar_temperature_to_rgb(k, RGB), PK_ERR_NONE, name);
+    assert_eq(load64(RGB), r, name);
+    assert_eq(load64(RGB + 8), g, name);
+    assert_eq(load64(RGB + 16), b, name);
+    return 0;
+}
+_st_row(0x409DE728F5C28F5C, 0x3FF0000000000000, 0x3FE0A02939DD3D01, 0x3F76BEFCA80FAAF7, "1,913.79 K, blue near 0");
+_st_row(0x40B6920000000000, 0x3FF0000000000000, 0x3FEE6B270C67CC44, 0x3FECEE7EB9623317, "5,778 K");
+_st_row(0x40CA900000000000, 0x3FE73CDC08AA0F56, 0x3FEA122AD006C6BF, 0x3FF0000000000000, "13,600 K");
+_st_row(0x40DDCE7BC7A11390, 0x3FE3E16790000000, 0x3FE7DD2207B3F59E, 0x3FF0000000000000, "30,521.93 K");
+_st_row(0x40E3880000000000, 0x3FE3089D24ADBDD3, 0x3FE74837F852A7DA, 0x3FF0000000000000, "40,000 K");
+var _st0 = alloc_used();
+br_stellar_temperature_to_rgb(f64_from(5778), RGB);
+assert_eq(alloc_used() - _st0, 0, "br_stellar_temperature_to_rgb allocates nothing");
+assert_eq(br_stellar_temperature_to_rgb(0x7FF8000000000000, RGB), PK_ERR_NONE, "NaN K is answered");
+assert((f64_eq(load64(RGB), load64(RGB)) | f64_eq(load64(RGB + 8), load64(RGB + 8))
+    | f64_eq(load64(RGB + 16), load64(RGB + 16))) == 0, "... with NaN in every channel");
+
 var r = assert_summary();

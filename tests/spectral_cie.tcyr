@@ -591,6 +591,44 @@ assert(alloc_used() - _cu3 <= sizeof(Spd) + 648,
   "a warm source's band similarity: the Planckian reference is on the stack");
 assert_eq(Rgb_r(_x1), Rgb_r(_warm), "xyz_to_srgb: same value as the first call");
 assert_eq(Rgb_g(_x2), Rgb_g(_warm2), "spd_to_srgb: same value as the first call");
+
+# 2.16.0: the same three into the caller's 24 bytes.
+test_group("2.16.0 _into forms");
+fn _same3(a, b) {
+    return (load64(a) == load64(b)) & (load64(a + 8) == load64(b + 8)) & (load64(a + 16) == load64(b + 16));
+}
+var _in16[24];
+var _rg16[24];
+var _lin16 = xyz_to_linear_srgb(_w);
+var _cu16 = alloc_used();
+assert_eq(xyz_to_linear_srgb_into(_w, &_in16), PK_ERR_NONE, "xyz_to_linear_srgb_into");
+assert(_same3(&_in16, _lin16), "... the channels of xyz_to_linear_srgb");
+assert_eq(xyz_to_srgb_into(_w, &_in16), PK_ERR_NONE, "xyz_to_srgb_into");
+assert(_same3(&_in16, _warm), "... the channels of xyz_to_srgb");
+assert_eq(spd_to_srgb_into(_d65, &_in16), PK_ERR_NONE, "spd_to_srgb_into");
+assert(_same3(&_in16, _warm2), "... the channels of spd_to_srgb");
+assert_eq(alloc_used() - _cu16, 0, "the three allocate nothing");
+# The three channels themselves, from the matrix and the transfer function in 40-digit decimals, at XYZ = (0.3, 0.4,
+# 0.2): a permuted or repeated channel cannot pass.
+var _xw16 = xyz_new(_fd(3, 10), _fd(4, 10), _fd(2, 10));
+assert_eq(xyz_to_linear_srgb_into(_xw16, &_in16), PK_ERR_NONE, "linear sRGB of (0.3, 0.4, 0.2)");
+_assert_near(load64(&_in16), 0x3FD07C1A17586140, _fd(1, 1000000000000), "... linear red, 0.257575");
+_assert_near(load64(&_in16 + 8), 0x3FDDF2A8A981EF03, _fd(1, 1000000000000), "... linear green, 0.467936");
+_assert_near(load64(&_in16 + 16), 0x3FC2C16B6FBAA2FF, _fd(1, 1000000000000), "... linear blue, 0.146528");
+assert_eq(xyz_to_srgb_into(_xw16, &_in16), PK_ERR_NONE, "sRGB of (0.3, 0.4, 0.2)");
+_assert_near(load64(&_in16), 0x3FE16C9D2E449CB7, _fd(1, 1000000000000), "... red, 0.544509");
+_assert_near(load64(&_in16 + 8), 0x3FE6D7B0F9F57F2B, _fd(1, 1000000000000), "... green, 0.713830");
+_assert_near(load64(&_in16 + 16), 0x3FDACFD5CF70C866, _fd(1, 1000000000000), "... blue, 0.418935");
+# An SPD's colour is taken at Y = 1. The ramp 1, 2, .. 81 over the 81 wavelengths, summed against the CIE 1931 table
+# (its cells are pinned above) and converted in 40-digit decimals; without the division by Y every channel is 1.
+var _rv16 = alloc(648);
+for (var ri = 0; ri < 81; ri = ri + 1) { store64(_rv16 + ri * 8, f64_from(ri + 1)); }
+assert_eq(spd_to_srgb_into(spd_new(f64_from(380), f64_from(5), _rv16, 81), &_rg16), PK_ERR_NONE, "sRGB of a ramp SPD");
+assert_eq(load64(&_rg16), F64_ONE, "... red, clamped from 1.69");
+_assert_near(load64(&_rg16 + 8), 0x3FEE00E7847273E1, _fd(1, 1000000000000), "... green, 0.937610");
+_assert_near(load64(&_rg16 + 16), 0x3FE2DE8588AA8799, _fd(1, 1000000000000), "... blue, 0.589663");
+assert_eq(xyz_to_srgb_into(_xw16, _xw16), PK_ERR_NONE, "in place, over the Xyz itself");
+assert(_same3(_xw16, &_in16), "... the same channels");
 test_group("2.15.2 the CRI fast path's alignment test is exact");
 # _cri_tcs_xyz reads the 81 samples directly only when the SPD is 81 samples from exactly 380 nm
 # every exactly 5 nm; otherwise it interpolates with spd_at. 2.15.2 rewrote the two compares

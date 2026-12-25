@@ -1,6 +1,6 @@
 # `color_temperature_to_rgb` and `wavelength_to_rgb` are not correctly rounded: up to 9 ulp (353 where blue cancels) and 2 ulp
 
-**Status:** 🟡 **OPEN**: an accuracy request (not blocking).
+**Status:** ✅ **RESOLVED in 2.16.0.** Resolution at the end of this file.
 **Filed:** 2026-11-19, from soorat's Rust → Cyrius port, Part 0c (`soorat/src/color_optics.cyr`; ledger row L27 in
 `soorat/docs/development/soorat-port-plan.md` §10; soorat ADR 0002 #36).
 **Placement:** `src/spectral_core.cyr`: `wavelength_to_rgb` (line ~115) and `color_temperature_to_rgb` (~220).
@@ -64,3 +64,33 @@ It calls them as they are. Its two failing inputs are corpus rows under their ow
 `Color::from_temperature_prakash` and `Color::from_wavelength_prakash`, pending in `tests/parity_features.tcyr`
 (`scripts/oracle/validate.py`'s `PRAKASH_ROUNDING_PENDING`). Once prakash's results are correctly rounded there,
 the rows go back to their own functions and pass.
+
+## Resolution (2.16.0)
+
+Both are now each channel's exact value rounded once to f64.
+
+- **Wavelength.** Each piece is a ratio of integers in the wavelength, as this file says. The numerators are exact in f64,
+  so a channel is one division. Red below 420 nm is a product of two of them, and is divided with its exact low half.
+- **Temperature.** t = kelvin/100, the logarithm, the power, the constants and the division by 255 are carried in
+  double-double. ganita's correctly rounded tier did ship (1.3.0), but it rounds `ln` and `pow` themselves, not this
+  formula of them, and prakash's bundle has to build on older stdlibs that lack it; so the pair is in `src/error.cyr`, from
+  `f64_*` arithmetic and one `f64_ln` whose error is measured and removed.
+- **What is not claimed.** There is no last resort in multiprecision. The evaluation is good to about 2⁻⁹⁸ relative, so an
+  exact value within some 2⁻⁴⁴ ulp of the midpoint of two doubles can round to the wrong one: one random input in about
+  2⁴³. Blue crosses 0 at 1,904.496 K, and the closer it is to that, the smaller a share of it the absolute error of 2⁻⁹⁸ is
+  allowed to be.
+
+**Measured** against 70-digit decimals and exact rationals: 150,000 seeded temperatures (some 21,000 of them within 10 K of
+blue's zero) and 150,000 wavelengths (half below 420 nm) give 900,000 channels, all the nearest double. The same program gives the
+same bytes on aarch64 (under qemu), and with cyrius 6.6.13 and 6.7.18. The two inputs of the table above give the correct
+f32, and are rows of `tests/spectral_core.tcyr`; of the rows there, 34 assertions fail on 2.15.3.
+
+The 20,000 inputs of the first table missed the worst wavelength. Red below 420 nm was up to 3 ulp off: 3 ulp at about
+one wavelength in 8,000 there, and no more than that in 10⁸ random ones. (2.15.3's f64 operations repeated outside
+the library, with the same bits as the library on 20,001 wavelengths.)
+
+A temperature costs 1.3 µs at 5,778 K and 1.7 µs at 10,000 K, from 0.15 and 0.44 µs. A wavelength costs what it did
+(57 ns at 550 nm, from 67), and below 420 nm 108 ns, from 78. (Old and new body in one binary, alternating, the least of
+20 runs on a busy x86_64 host.)
+
+The third copy, `spectrum_strip`'s, had the same rounding and calls the same body now.

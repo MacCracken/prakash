@@ -1611,9 +1611,19 @@ fn xyz_from_xyy(cx, cy, big_y) {
 #must_use
 fn xyz_to_linear_srgb(xyz) {
     if (xyz == 0) { return 0; }
-    var o[24];
-    _xyz_lin3(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz), &o);
-    return rgb_new(load64(&o), load64(&o + 8), load64(&o + 16));
+    var o = alloc(sizeof(Rgb));
+    if (o == 0) { return 0; }
+    _xyz_lin3(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz), o);
+    return o;
+}
+
+# xyz_to_linear_srgb into the caller's Rgb (any 24 bytes, xyz's own included); nothing allocated.
+# Returns PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER and writes nothing for a null xyz or out.
+fn xyz_to_linear_srgb_into(xyz, out) {
+    if (xyz == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _xyz_lin3(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz), out);
+    return PK_ERR_NONE;
 }
 
 # The XYZ -> linear sRGB matrix into out[0..2]: the arithmetic xyz_to_linear_srgb always did,
@@ -1637,14 +1647,13 @@ fn _xyz_lin3(x, y, z, out) {
     return 0;
 }
 
-# Gamma-corrected, clamped sRGB of (x, y, z) as an Rgb, the only allocation.
-fn _xyz_srgb_new(x, y, z) {
-    var o[24];
-    _xyz_lin3(x, y, z, &o);
-    return rgb_new(
-      f64_clamp(linear_to_srgb_gamma(load64(&o)), f64_from(0), F64_ONE),
-      f64_clamp(linear_to_srgb_gamma(load64(&o + 8)), f64_from(0), F64_ONE),
-      f64_clamp(linear_to_srgb_gamma(load64(&o + 16)), f64_from(0), F64_ONE));
+# Gamma-corrected, clamped sRGB of (x, y, z) into out[0..2].
+fn _xyz_srgb3(x, y, z, out) {
+    _xyz_lin3(x, y, z, out);
+    store64(out, f64_clamp(linear_to_srgb_gamma(load64(out)), f64_from(0), F64_ONE));
+    store64(out + 8, f64_clamp(linear_to_srgb_gamma(load64(out + 8)), f64_from(0), F64_ONE));
+    store64(out + 16, f64_clamp(linear_to_srgb_gamma(load64(out + 16)), f64_from(0), F64_ONE));
+    return 0;
 }
 
 # Gamma-corrected, clamped sRGB from XYZ. Allocates its result only (2.15.1: the linear and the
@@ -1652,7 +1661,19 @@ fn _xyz_srgb_new(x, y, z) {
 #must_use
 fn xyz_to_srgb(xyz) {
     if (xyz == 0) { return 0; }
-    return _xyz_srgb_new(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz));
+    var o = alloc(sizeof(Rgb));
+    if (o == 0) { return 0; }
+    _xyz_srgb3(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz), o);
+    return o;
+}
+
+# xyz_to_srgb into the caller's Rgb (any 24 bytes, xyz's own included); nothing allocated. Returns
+# PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER and writes nothing for a null xyz or out.
+fn xyz_to_srgb_into(xyz, out) {
+    if (xyz == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _xyz_srgb3(Xyz_x(xyz), Xyz_y(xyz), Xyz_z(xyz), out);
+    return PK_ERR_NONE;
 }
 
 # XYZ from linear sRGB (inverse matrix).
@@ -1890,6 +1911,21 @@ fn spd_to_xyz_observer(s, observer) { return _spd_integrate(s, observer_cmf(obse
 # were 96 bytes leaked per call).
 #must_use
 fn spd_to_srgb(s) {
+    var o = alloc(sizeof(Rgb));
+    if (o == 0) { return 0; }
+    _spd_srgb3(s, o);
+    return o;
+}
+
+# spd_to_srgb into the caller's Rgb (any 24 bytes); nothing allocated. A null SPD is black, as there.
+# Returns PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER and writes nothing for a null out.
+fn spd_to_srgb_into(s, out) {
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _spd_srgb3(s, out);
+    return PK_ERR_NONE;
+}
+
+fn _spd_srgb3(s, out) {
     var xyz[24];
     _spd_integrate3(s, _cie1931(), &xyz);
     var norm = F64_ONE;
@@ -1898,7 +1934,7 @@ fn spd_to_srgb(s) {
     }
     var sx = f64_mul(load64(&xyz), norm);
     var sz = f64_mul(load64(&xyz + 16), norm);
-    return _xyz_srgb_new(sx, f64_mul(load64(&xyz + 8), norm), sz);
+    return _xyz_srgb3(sx, f64_mul(load64(&xyz + 8), norm), sz, out);
 }
 
 # Planck radiance at 380, 385, ... 780 nm into values[0..80].

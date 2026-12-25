@@ -2,10 +2,15 @@
 # air mass, optical depth)
 # Usage: include "lib/atmosphere.cyr"  (requires ganita for pow/acos)
 #
-# Ported from the Rust `atmosphere.rs`. Physical constants: N_AIR=1.000293
-# (exact ratio), N_S=2.504e25 and RAYLEIGH_PREFACTOR=(8pi^3/3)(N_AIR^2-1)^2/N_S^2
-# are exact IEEE-754 hex (extreme magnitude / precomputed const). RGB channels
-# use wavelengths R=650nm, G=550nm, B=450nm; [f64;3] returns -> 3-f64 out buffers.
+# Ported from the Rust `atmosphere.rs`. Physical constants: N_S = 2.5469e25 and
+# RAYLEIGH_PREFACTOR = (8pi^3/3)(N_AIR^2-1)^2/N_S^2 with N_AIR = 1.000277824, both
+# standard air at 15 C since 2.4.5 and exact IEEE-754 hex. RGB channels use
+# wavelengths R=650nm, G=550nm, B=450nm; [f64;3] returns -> 3-f64 out buffers.
+#
+# The King factor: the scattering of real air is about 1.05 times the simple Rayleigh
+# formula's, because its molecules are not isotropic (atm_king_factor). The coefficient, the
+# optical depth, the transmittance and the sky colours here are WITHOUT it. The `_corrected`
+# functions have it: use those for the air's own cross section, coefficient or depth.
 
 fn _atm_r(num, den) { return f64_div(f64_from(num), f64_from(den)); }
 # Literal, not a division: this ran `f64_div(F64_ONE, f64_from(1000000000000000))` on EVERY call, and it is read
@@ -35,9 +40,11 @@ fn _atm_mie_g() { return _atm_r(76, 100); }                 # 0.76
 # ⚠ ONE n FOR THE WHOLE BAND IS THIS MODEL'S OWN APPROXIMATION, not a defect: the
 # prefactor is wavelength-independent by construction, while air's (n-1) varies about
 # 2% across 400-700 nm and beta goes as (n^2-1)^2. 550 nm is chosen because it is the
-# wavelength published Rayleigh coefficients are quoted at. Measured residual against
-# Hansen & Travis (1974) across the visible: -3.1% at 400 nm, +0.3% at 550, +1.8% at
-# 700 — against +9.6% / +13.5% / +15.2% before the repair above.
+# wavelength published Rayleigh coefficients are quoted at. Residual of the depth with the
+# King factor (atm_optical_depth_rayleigh_corrected) against Hansen & Travis (1974) across the
+# visible: -2.9% at 400 nm, +0.4% at 550, +1.9% at 700. Without the factor, as
+# atm_optical_depth_rayleigh is, the same three are -7.5%, -4.3% and -2.8%. Until 2.16.0 this
+# comment gave -3.1%, +0.3% and +1.8%, which are the second against that formula divided by 1.048.
 fn _atm_prefactor() { return 0x346EE338997F4085; }
 # 180/pi for to_degrees (matches Rust's precomputed const).
 fn _atm_to_degrees(x) { return f64_mul(x, f64_div(f64_from(180), F64_PI)); }
@@ -69,7 +76,7 @@ fn atm_king_factor(wavelength_m) {
 
 # ── Rayleigh scattering ────────
 
-# Rayleigh cross-section: sigma(lambda) = PREFACTOR / lambda^4.
+# Rayleigh cross-section: sigma(lambda) = PREFACTOR / lambda^4, without the King factor.
 #must_use
 fn atm_rayleigh_cross_section(wavelength_m) {
     var lambda4 = f64_mul(
@@ -83,13 +90,21 @@ fn atm_rayleigh_cross_section_corrected(wavelength_m) {
     return f64_mul(atm_rayleigh_cross_section(wavelength_m), atm_king_factor(wavelength_m));
 }
 
-# Rayleigh scattering coefficient at sea level: beta = N_S * sigma.
+# Rayleigh scattering coefficient at sea level: beta = N_S * sigma, without the King factor (about
+# 5% below the air's own, which atm_rayleigh_scattering_coefficient_corrected gives).
 #must_use
 fn atm_rayleigh_scattering_coefficient(wavelength_m) {
     return f64_mul(_atm_n_s(), atm_rayleigh_cross_section(wavelength_m));
 }
 
-# Rayleigh coefficient at altitude: beta0 * exp(-h/H_R).
+# Rayleigh scattering coefficient at sea level with the King factor, the air's own: at 550 nm
+# 1.149e-5 /m, against the published 1.162e-5.
+#must_use
+fn atm_rayleigh_scattering_coefficient_corrected(wavelength_m) {
+    return f64_mul(_atm_n_s(), atm_rayleigh_cross_section_corrected(wavelength_m));
+}
+
+# Rayleigh coefficient at altitude: beta0 * exp(-h/H_R), without the King factor.
 #must_use
 fn atm_rayleigh_scattering_at_altitude(wavelength_m, altitude_m) {
     return f64_mul(atm_rayleigh_scattering_coefficient(wavelength_m),
@@ -162,10 +177,18 @@ fn atm_air_mass(zenith_angle) {
     return f64_div(F64_ONE, f64_add(cos_z, correction));
 }
 
-# Rayleigh optical depth (zenith): tau_R = beta_R * H_R.
+# Rayleigh optical depth (zenith): tau_R = beta_R * H_R, without the King factor (4.1% below the
+# published depth at 550 nm, 7.6% at 400; atm_optical_depth_rayleigh_corrected has the factor).
 #must_use
 fn atm_optical_depth_rayleigh(wavelength_m) {
     return f64_mul(atm_rayleigh_scattering_coefficient(wavelength_m), _atm_scale_h_rayleigh());
+}
+
+# Rayleigh optical depth (zenith) with the King factor, the air's own: 0.0977 at 550 nm and 0.3495
+# at 400, against 0.097069 and 0.36022 in Bodhaine et al. (1999), Table 3.
+#must_use
+fn atm_optical_depth_rayleigh_corrected(wavelength_m) {
+    return f64_mul(atm_rayleigh_scattering_coefficient_corrected(wavelength_m), _atm_scale_h_rayleigh());
 }
 
 # Mie optical depth: tau_M = beta_M * H_M.
@@ -174,7 +197,10 @@ fn atm_optical_depth_mie() {
     return f64_mul(_atm_beta_m(), _atm_scale_h_mie());
 }
 
-# Atmospheric transmittance: exp(-(tau_R + tau_M) * air_mass(z)).
+# Atmospheric transmittance: exp(-(tau_R + tau_M) * air_mass(z)). The Rayleigh depth in it is without
+# the King factor, so it lets more through than the air does: 2.6% more at 550 nm and 9.7% at 400 with the
+# sun 80 degrees from the zenith, and less than that nearer the zenith. With the factor it is
+# exp(-(atm_optical_depth_rayleigh_corrected + atm_optical_depth_mie) * atm_air_mass(z)).
 #must_use
 fn atm_atmospheric_transmittance(wavelength_m, zenith_angle) {
     var m = atm_air_mass(zenith_angle);

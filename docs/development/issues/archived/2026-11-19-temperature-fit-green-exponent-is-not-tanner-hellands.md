@@ -1,6 +1,6 @@
 # `color_temperature_to_rgb`'s green exponent above 6,600 K is −0.07551484937, but Tanner Helland's fit has −0.0755148492
 
-**Status:** 🔴 **OPEN**: a defect, a one-constant fix.
+**Status:** ✅ **RESOLVED in 2.16.0.** Resolution at the end of this file.
 **Filed:** 2026-11-19, from soorat's Rust → Cyrius port, Part 0c (`soorat/src/color_optics.cyr`; ledger row L26 in
 `soorat/docs/development/soorat-port-plan.md` §10; soorat ADR 0002 #36).
 **Placement:** `src/spectral_core.cyr:246` (`color_temperature_to_rgb`) and its copy at `src/bridge.cyr:91`
@@ -59,3 +59,14 @@ It calls `color_temperature_to_rgb` as it is. Its corpus keeps the 5 rows under 
 `Color::from_temperature_prakash`, pending in `tests/parity_features.tcyr` (`scripts/oracle/validate.py`'s
 `_co_exponent_changes` names them). Once a prakash release carries the fix and soorat pins it, those rows go back to
 `Color::from_temperature` and pass.
+
+## Resolution (2.16.0)
+
+The post itself was read, as asked (tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html). It gives
+−0.0755148492 both times that it gives the exponent, and its other six coefficients are the ones prakash had. The exponent is now
+that, and in one place: the two copies of the fit are one body, `_prk_temperature_rgb` in `src/error.cyr`, which
+`color_temperature_to_rgb` and `br_stellar_temperature_to_rgb` call.
+
+Green above 6,600 K moves up by 3.0 to 9.9 parts in 10¹⁰. The three temperatures of the table above give the published
+column's f32, and are rows of `tests/spectral_core.tcyr`. With the old exponent 21 of that suite's assertions and 3 of
+`tests/bridge.tcyr`'s fail.

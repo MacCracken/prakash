@@ -247,6 +247,138 @@ _assert_near(spec_speed_of_light(), f64_from(299800000), f64_from(100000), "c ~ 
 _assert_near(spec_planck_h(), 0x390B85F8C5445F02, 0x38754484932D2E72, "h ~ 6.626e-34");
 _assert_near(spec_boltzmann_k(), 0x3B30B1FCECA05DB0, 0x3ABEF2D0F5DA7DD9, "k ~ 1.381e-23");
 
+# ── 2.16.0: the two RGB approximations are correctly rounded ────────
+# Each row is the three channels' exact values, rounded once to f64 outside prakash: rationals for the
+# wavelength (0.3 and 0.7 as decimals), 70-digit decimals for the fit with Helland's published coefficients.
+# Through 2.15.3 34 of these assertions failed: the last bits, blue near its zero at 1,904.5 K (4,156 ulp at
+# 1,905 K), and every green above 6,600 K, whose exponent was another.
+test_group("2.16.0 correctly rounded wavelength_to_rgb");
+var _r16[24];
+fn _wl_row(w, r, g, b, name) {
+    var err = 0;
+    var c = wavelength_to_rgb(w, &err);
+    assert_eq(err, PK_ERR_NONE, name);
+    assert((Rgb_r(c) == r) & (Rgb_g(c) == g) & (Rgb_b(c) == b), name);
+    assert_eq(wavelength_to_rgb_into(w, &_r16), PK_ERR_NONE, name);
+    assert((load64(&_r16) == r) & (load64(&_r16 + 8) == g) & (load64(&_r16 + 16) == b), name);
+    return 0;
+}
+_wl_row(0x4077C00000000000, 0x3FD3333333333333, 0x0000000000000000, 0x3FD3333333333333, "380 nm");
+_wl_row(0x4077C1999999999A, 0x3FD347A1D8BBA6C8, 0x0000000000000000, 0x3FD34FDF3B645A24, "380.1 nm");
+_wl_row(0x40787B3333333333, 0x3FDA01355475A319, 0x0000000000000000, 0x3FE026E978D4FDF2, "391.7 nm");
+_wl_row(0x407909D3127F4FB7, 0x3FDBC250B0000000, 0x0000000000000000, 0x3FE524D3D8EF970C, "400.61403131228457 nm");
+_wl_row(0x4079A4CCCCCCCCCD, 0x3FDA4D64D7F0ED3C, 0x0000000000000000, 0x3FEA916872B020C6, "410.3 nm");
+_wl_row(0x407A3FFFFFFFFFFF, 0x3FD5555555555560, 0x0000000000000000, 0x3FEFFFFFFFFFFFF7, "419.99999999999994 nm");
+_wl_row(0x407A400000000000, 0x3FD5555555555555, 0x0000000000000000, 0x3FF0000000000000, "420 nm");
+_wl_row(0x407B14CCCCCCCCCD, 0x3FBC962FC962FC89, 0x0000000000000000, 0x3FF0000000000000, "433.3 nm");
+_wl_row(0x407B800000000000, 0x0000000000000000, 0x0000000000000000, 0x3FF0000000000000, "440 nm");
+_wl_row(0x407D11999999999A, 0x0000000000000000, 0x3FE010624DD2F1AE, 0x3FF0000000000000, "465.1 nm");
+_wl_row(0x407EA00000000000, 0x0000000000000000, 0x3FF0000000000000, 0x3FF0000000000000, "490 nm");
+_wl_row(0x407F3B3333333333, 0x0000000000000000, 0x3FF0000000000000, 0x3FE07AE147AE1480, "499.7 nm");
+_wl_row(0x407FE00000000000, 0x0000000000000000, 0x3FF0000000000000, 0x0000000000000000, "510 nm");
+_wl_row(0x40810C0000000000, 0x3FE03A83A83A83A8, 0x3FF0000000000000, 0x0000000000000000, "545.5 nm");
+_wl_row(0x4082200000000000, 0x3FF0000000000000, 0x3FF0000000000000, 0x0000000000000000, "580 nm");
+_wl_row(0x4083226666666666, 0x3FF0000000000000, 0x3FE01934C67F9B33, 0x0000000000000000, "612.3 nm");
+_wl_row(0x4084280000000000, 0x3FF0000000000000, 0x0000000000000000, 0x0000000000000000, "645 nm");
+_wl_row(0x408501999999999A, 0x3FF0000000000000, 0x0000000000000000, 0x0000000000000000, "672.2 nm");
+_wl_row(0x4085E00000000000, 0x3FF0000000000000, 0x0000000000000000, 0x0000000000000000, "700 nm");
+_wl_row(0x4085E00000000001, 0x3FEFFFFFFFFFFFF7, 0x0000000000000000, 0x0000000000000000, "700.0000000000001 nm");
+_wl_row(0x4085E0CCCCCCCCCD, 0x3FEFF8D4FDF3B644, 0x0000000000000000, 0x0000000000000000, "700.1 nm");
+_wl_row(0x4086EA6666666666, 0x3FE6AD0E56041897, 0x0000000000000000, 0x0000000000000000, "733.3 nm");
+_wl_row(0x40885F3333333333, 0x3FD34189374BC6AC, 0x0000000000000000, 0x0000000000000000, "779.9 nm");
+_wl_row(0x4088600000000000, 0x3FD3333333333333, 0x0000000000000000, 0x0000000000000000, "780 nm");
+
+test_group("2.16.0 correctly rounded color_temperature_to_rgb");
+fn _ct_row(k, r, g, b, name) {
+    var c = color_temperature_to_rgb(k);
+    assert_eq(Rgb_r(c), r, name);
+    assert_eq(Rgb_g(c), g, name);
+    assert_eq(Rgb_b(c), b, name);
+    assert_eq(color_temperature_to_rgb_into(k, &_r16), PK_ERR_NONE, name);
+    assert((load64(&_r16) == r) & (load64(&_r16 + 8) == g) & (load64(&_r16 + 16) == b), name);
+    return 0;
+}
+_ct_row(0x407F400000000000, 0x3FF0000000000000, 0x3FD10BF4196E54EE, 0x0000000000000000, "500 K");
+_ct_row(0x408F400000000000, 0x3FF0000000000000, 0x3FD10BF4196E54EE, 0x0000000000000000, "1000 K");
+_ct_row(0x40934A0000000000, 0x3FF0000000000000, 0x3FD64E5728310356, 0x0000000000000000, "1234.5 K");
+_ct_row(0x409DB00000000000, 0x3FF0000000000000, 0x3FE0890D45D88C02, 0x0000000000000000, "1900 K");
+_ct_row(0x409DC1FBCD35A858, 0x3FF0000000000000, 0x3FE0909ABB77DD09, 0x3E583D954D1B2539, "1904.4959 K");
+_ct_row(0x409DC40000000000, 0x3FF0000000000000, 0x3FE091733C50A260, 0x3F33D6298E685884, "1905 K");
+_ct_row(0x409DE728F5C28F5C, 0x3FF0000000000000, 0x3FE0A02939DD3D01, 0x3F76BEFCA80FAAF7, "1913.79 K");
+_ct_row(0x40A2533333333333, 0x3FF0000000000000, 0x3FE32A503D73478B, 0x3FCB9E64A42A6D3E, "2345.6 K");
+_ct_row(0x40A7700000000000, 0x3FF0000000000000, 0x3FE63CA537A8DC0D, 0x3FDB964A6F73F7FE, "3000 K");
+_ct_row(0x40B6920000000000, 0x3FF0000000000000, 0x3FEE6B270C67CC44, 0x3FECEE7EB9623317, "5778 K");
+_ct_row(0x40B9640000000000, 0x3FF0000000000000, 0x3FEFE36937D68999, 0x3FEF60B808326266, "6500 K");
+_ct_row(0x40B9C7E666666666, 0x3FF0000000000000, 0x3FF0000000000000, 0x3FEFB0D223DEA2EC, "6599.9 K");
+_ct_row(0x40B9C80000000000, 0x3FF0000000000000, 0x3FF0000000000000, 0x3FF0000000000000, "6600 K");
+_ct_row(0x40B9C80000000001, 0x3FF0000000000000, 0x3FEF94B5D996CDFB, 0x3FF0000000000000, "6600.000000000001 K");
+_ct_row(0x40B9C90000000000, 0x3FF0000000000000, 0x3FEF93B198B1B350, 0x3FF0000000000000, "6601 K");
+_ct_row(0x40BF408000000000, 0x3FEBC26475DDE073, 0x3FECD5F37443D481, 0x3FF0000000000000, "8000.5 K");
+_ct_row(0x40CA900000000000, 0x3FE73CDC08AA0F56, 0x3FEA122AD006C6BF, 0x3FF0000000000000, "13600 K");
+_ct_row(0x40D3240000000000, 0x3FE58127817B9B4A, 0x3FE8F33AF032149C, 0x3FF0000000000000, "19600 K");
+_ct_row(0x40DDCE7BC7A11390, 0x3FE3E16790000000, 0x3FE7DD2207B3F59E, 0x3FF0000000000000, "30521.934059399704 K");
+_ct_row(0x40E0F18000000000, 0x3FE377DB1576750E, 0x3FE794FB501946A4, 0x3FF0000000000000, "34700 K");
+_ct_row(0x40E3880000000000, 0x3FE3089D24ADBDD3, 0x3FE74837F852A7DA, 0x3FF0000000000000, "40000 K");
+_ct_row(0x40E86A0000000000, 0x3FE3089D24ADBDD3, 0x3FE74837F852A7DA, 0x3FF0000000000000, "50000 K");
+# The three temperatures and the two inputs near an f32 midpoint that a consumer found one f32 step off.
+fn _green32(k) { return f32_from(Rgb_g(color_temperature_to_rgb(f64_from(k)))) & 0xFFFFFFFF; }
+assert_eq(_green32(13600), 0x3F509157, "13,600 K green as f32 (0x3F509156 with the exponent -0.07551484937)");
+assert_eq(_green32(19600), 0x3F4799D8, "19,600 K green as f32 (0x3F4799D7)");
+assert_eq(_green32(34700), 0x3F3CA7DB, "34,700 K green as f32 (0x3F3CA7DA)");
+assert_eq(f32_from(Rgb_r(color_temperature_to_rgb(0x40DDCE7BC7A11390))) & 0xFFFFFFFF, 0x3F1F0B3C,
+  "30,521.93 K red as f32 (0x3F1F0B3D while red was 1 ulp high)");
+assert_eq(f32_from(Rgb_r(wavelength_to_rgb(0x407909D3127F4FB7, &e))) & 0xFFFFFFFF, 0x3EDE1286,
+  "400.61 nm red as f32 (0x3EDE1285 while red was 1 ulp low)");
+# The two ends of the held range, and NaN.
+var _inf16 = 0x7FF0000000000000;
+assert_eq(color_temperature_to_rgb_into(_inf16, &_r16), PK_ERR_NONE, "+inf K is held to 40,000");
+assert_eq(load64(&_r16), 0x3FE3089D24ADBDD3, "... red at 40,000 K");
+assert_eq(color_temperature_to_rgb_into(f64_neg(_inf16), &_r16), PK_ERR_NONE, "-inf K is held to 1,000");
+assert_eq(load64(&_r16 + 8), 0x3FD10BF4196E54EE, "... green at 1,000 K");
+var _nan16 = color_temperature_to_rgb(NAN);
+assert(f64_eq(Rgb_r(_nan16), Rgb_r(_nan16)) == 0, "NaN K: red is NaN");
+assert(f64_eq(Rgb_g(_nan16), Rgb_g(_nan16)) == 0, "NaN K: green is NaN");
+assert(f64_eq(Rgb_b(_nan16), Rgb_b(_nan16)) == 0, "NaN K: blue is NaN");
+
+test_group("2.16.0 _into forms");
+var _i16[24];
+fn _i16_is(a, b, c) { return (load64(&_i16) == a) & (load64(&_i16 + 8) == b) & (load64(&_i16 + 16) == c); }
+store64(&_i16, 7);
+store64(&_i16 + 8, 8);
+store64(&_i16 + 16, 9);
+assert_eq(wavelength_to_rgb_into(f64_from(300), &_i16), PK_ERR_WAVELENGTH_RANGE, "300 nm is out of range");
+assert_eq(wavelength_to_rgb_into(0x4088600000000001, &_i16), PK_ERR_WAVELENGTH_RANGE, "the double past 780 nm");
+assert_eq(wavelength_to_rgb_into(0x4077BFFFFFFFFFFF, &_i16), PK_ERR_WAVELENGTH_RANGE, "the double before 380 nm");
+assert_eq(wavelength_to_rgb_into(NAN, &_i16), PK_ERR_WAVELENGTH_RANGE, "NaN nm is out of range");
+assert_eq(wavelength_to_rgb_into(f64_from(550), 0), PK_ERR_INVALID_PARAMETER, "wavelength_to_rgb_into: null out");
+assert_eq(color_temperature_to_rgb_into(f64_from(5778), 0), PK_ERR_INVALID_PARAMETER,
+  "color_temperature_to_rgb_into: null out");
+var _c16 = rgb_new(F64_TWO, f64_neg(F64_ONE), F64_HALF);
+assert_eq(rgb_clamp_into(0, &_i16), PK_ERR_INVALID_PARAMETER, "rgb_clamp_into: null c");
+assert_eq(rgb_clamp_into(_c16, 0), PK_ERR_INVALID_PARAMETER, "rgb_clamp_into: null out");
+assert_eq(rgb_to_u8_into(0, &_i16), PK_ERR_INVALID_PARAMETER, "rgb_to_u8_into: null c");
+assert_eq(rgb_to_u8_into(_c16, 0), PK_ERR_INVALID_PARAMETER, "rgb_to_u8_into: null out");
+assert(_i16_is(7, 8, 9), "a refused _into call writes nothing");
+assert_eq(rgb_to_u8_into(_c16, &_i16), PK_ERR_NONE, "rgb_to_u8_into: (2, -1, 0.5)");
+assert(_i16_is(255, 0, 128), "... is (255, 0, 128)");
+assert_eq(rgb_clamp_into(_c16, &_i16), PK_ERR_NONE, "rgb_clamp_into: (2, -1, 0.5)");
+assert(_i16_is(F64_ONE, Z, F64_HALF), "... is (1, 0, 0.5)");
+assert_eq(rgb_clamp_into(_c16, _c16), PK_ERR_NONE, "rgb_clamp_into: in place");
+assert((Rgb_r(_c16) == F64_ONE) & (Rgb_g(_c16) == Z) & (Rgb_b(_c16) == F64_HALF), "... the same (1, 0, 0.5)");
+assert_eq(rgb_to_u8_into(_c16, _c16), PK_ERR_NONE, "rgb_to_u8_into: in place");
+assert((load64(_c16) == 255) & (load64(_c16 + 8) == 0) & (load64(_c16 + 16) == 128), "... the same (255, 0, 128)");
+# A caller that converts for every frame: not a byte of heap.
+var _h16 = alloc_used();
+var _bad16 = 0;
+for (var hi = 0; hi < 100; hi = hi + 1) {
+    if (wavelength_to_rgb_into(f64_from(380 + 4 * hi), &_i16) != PK_ERR_NONE) { _bad16 = 1; }
+    if (color_temperature_to_rgb_into(f64_from(1000 + 390 * hi), &_i16) != PK_ERR_NONE) { _bad16 = 1; }
+    if (rgb_clamp_into(&_i16, &_i16) != PK_ERR_NONE) { _bad16 = 1; }
+    if (rgb_to_u8_into(&_i16, &_i16) != PK_ERR_NONE) { _bad16 = 1; }
+}
+assert_eq(alloc_used() - _h16, 0, "400 _into calls allocate nothing");
+assert_eq(_bad16, 0, "... and none was refused");
+
 # ── 2.15.1: Planck's domain; rgb_to_u8 allocates its result only ────────
 test_group("2.15.1 planck domain, rgb_to_u8 scratch");
 var _pk0 = planck_radiance(f64_from(0), f64_from(5000));

@@ -480,6 +480,25 @@ var _su1 = alloc_used();
 var _ssr = spectrum_strip_range(f64_from(400), f64_from(700), 10);
 assert_eq(alloc_used() - _su1, 10 * sizeof(StripColor), "spectrum_strip_range allocates its result only");
 
+# 2.16.0: the strip's colours are wavelength_to_rgb's, correctly rounded. The sample at 0 of a strip is its start, so
+# each row reads one wavelength exactly; the values are rationals rounded once (tests/spectral_core.tcyr).
+test_group("2.16.0 strip colours, correctly rounded");
+fn _strip_row(w, r, g, b, name) {
+    var st = spectrum_strip_range(w, w, 1);
+    assert_eq(StripColor_r(st), r, name);
+    assert_eq(StripColor_g(st), g, name);
+    assert_eq(StripColor_b(st), b, name);
+    return 0;
+}
+_strip_row(0x407909D3127F4FB7, 0x3FDBC250B0000000, 0x0000000000000000, 0x3FE524D3D8EF970C, "400.614 nm");
+_strip_row(0x407A3FFFFFFFFFFF, 0x3FD5555555555560, 0x0000000000000000, 0x3FEFFFFFFFFFFFF7, "the double before 420 nm");
+_strip_row(0x4083226666666666, 0x3FF0000000000000, 0x3FE01934C67F9B33, 0x0000000000000000, "612.3 nm");
+_strip_row(0x4085E00000000001, 0x3FEFFFFFFFFFFFF7, 0x0000000000000000, 0x0000000000000000, "the double after 700 nm");
+_strip_row(0x4077C00000000000, 0x3FD3333333333333, 0x0000000000000000, 0x3FD3333333333333, "380 nm is in");
+_strip_row(0x4088600000000000, 0x3FD3333333333333, 0x0000000000000000, 0x0000000000000000, "780 nm is in");
+_strip_row(0x4077BFFFFFFFFFFF, 0, 0, 0, "the double before 380 nm is black");
+_strip_row(0x4088600000000001, 0, 0, 0, "the double after 780 nm is black");
+
 # The diffraction-limited PSF is |FFT(aperture)|^2, unnormalised. Its centre (DC) is the number
 # N of open pixels, squared, and Parseval fixes the total at n^2 N. N is counted here directly,
 # independently of the FFT: lattice points (c - n/2)^2 + (r - n/2)^2 <= R^2.

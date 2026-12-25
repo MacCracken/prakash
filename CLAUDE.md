@@ -8,9 +8,9 @@
 - **Type**: Cyrius library — `src/` modules bundled by `cyrius distlib --all` into `dist/prakash.cyr`
   (math-only), `dist/prakash-fft.cyr` (adds the 2D-FFT surface, `wave_pattern_fft`, which needs
   hisab) and `dist/prakash-ai.cyr` (adds the sandhi HTTP/TLS AI client)
-- **License**: GPL-3.0
-- **Toolchain pin**: cyrius 6.7.18 — single source of truth is `cyrius = "..."` in `cyrius.cyml`
-- **Version**: SemVer, currently 2.15.x. `VERSION` is the single source; `cyrius.cyml`
+- **License**: GPL-3.0-only
+- **Toolchain pin**: cyrius 6.7.24 — single source of truth is `cyrius = "..."` in `cyrius.cyml`
+- **Version**: SemVer, currently 2.16.x. `VERSION` is the single source; `cyrius.cyml`
   reads it via `${file:VERSION}` and the release workflow fails if the tag disagrees
 
 ⚠ **The Rust original is a FIDELITY reference, not a CORRECTNESS one.** 2.2.6 found six
@@ -20,8 +20,8 @@ that a formula is right — check the literature (A&S, Coddington, CIE) instead.
 
 ## Consumers
 
-ranga (spectral/colour — Cyrius, vendors `dist/prakash.cyr` at 2.2.8, no hisab); tanmatra,
-soorat, kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architecture/overview.md`.
+ranga, tanmatra, soorat and tara (Cyrius, each vendoring `dist/prakash.cyr` as an optional git
+dep, no hisab); kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architecture/overview.md`.
 `scripts/check-consumer-link.sh` is the gate that keeps ranga's hisab-free link working.
 
 ## Development Process
@@ -34,7 +34,7 @@ soorat, kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architect
    `cyrius lint <file>` (⚠ exits 0 even with warnings — grep stdout for `^\s*warn `),
    `cyrius doc --check <file>`, `cyrius vet src/main.cyr`, `cyrius deny src/main.cyr`,
    `cyrius deps --verify`, and `cyrius audit` (the project sweep: fmt/lint/docs/tests/bench —
-   it must exit **0**, ⚠ and that is not enough: at 6.7.18 it exits 0 when the bench fails to
+   it must exit **0**, ⚠ and that is not enough: at 6.7.24 it exits 0 when the bench fails to
    compile, so read its bench section for `=== 1 passed, 0 failed ===`)
 3. Get baseline benchmarks (`./scripts/bench-history.sh`)
 4. Internal deep review — gaps, optimizations, security, logging/errors, docs
@@ -51,7 +51,7 @@ soorat, kiran on the frozen Rust 1.x crate. Per-consumer detail: `docs/architect
    `cyrius lint <file>` (⚠ exits 0 even with warnings — grep stdout for `^\s*warn `),
    `cyrius doc --check <file>`, `cyrius vet src/main.cyr`, `cyrius deny src/main.cyr`,
    `cyrius deps --verify`, and `cyrius audit` (the project sweep: fmt/lint/docs/tests/bench —
-   it must exit **0**, ⚠ and that is not enough: at 6.7.18 it exits 0 when the bench fails to
+   it must exit **0**, ⚠ and that is not enough: at 6.7.24 it exits 0 when the bench fails to
    compile, so read its bench section for `=== 1 passed, 0 failed ===`)
 3. Test + benchmark additions for new code
 4. Run benchmarks (`./scripts/bench-history.sh`)
@@ -182,7 +182,7 @@ Root files (required):
   CONTRIBUTING.md    — fork, branch, run the cyrius gate, PR workflow (there is no Makefile)
   SECURITY.md        — supported versions, scope, reporting
   CODE_OF_CONDUCT.md — Contributor Covenant
-  LICENSE            — GPL-3.0
+  LICENSE            — GPL-3.0-only
 
 docs/ (required):
   architecture/

@@ -14,10 +14,12 @@ cd prakash
 # Install the Cyrius toolchain pinned in cyrius.cyml (the `cyrius = "..."` line).
 # Use the upstream installer, which verifies the release checksum and signature
 # and lays the toolchain out as ~/.cyrius/versions/<pin>/ — the layout `cyrius
-# deps` resolves its stdlib snapshot from. CI does exactly this.
+# deps` resolves its stdlib snapshot from. CI does the same: download, then run.
 CYRIUS_VERSION="$(grep -oP '(?<=^cyrius = ")[^"]+' cyrius.cyml)"
-curl -sSfL "https://raw.githubusercontent.com/MacCracken/cyrius/$CYRIUS_VERSION/scripts/install.sh" \
-  | CYRIUS_VERSION="$CYRIUS_VERSION" sh
+installer="$(mktemp)"
+curl -sSfL -o "$installer" \
+  "https://raw.githubusercontent.com/MacCracken/cyrius/$CYRIUS_VERSION/scripts/install.sh" \
+  && CYRIUS_VERSION="$CYRIUS_VERSION" sh "$installer"
 
 # Resolve the hisab git dependency (the stdlib subset is vendored under lib/).
 cyrius deps
@@ -38,7 +40,7 @@ cyrius deps --verify
 # ⚠ `cyrius fmt <f>` REWRITES IN PLACE as of cyrius 6.5.28 (it was stdout-only
 # before). To fix drift run `cyrius fmt "$f"` — never `cyrius fmt "$f" > tmp`,
 # which captures zero bytes and truncates the file.
-# ⛔ `cyrius lint` EXITS 0 EVEN WITH WARNINGS — verified at 6.6.4, 6.6.6, 6.6.20, 6.7.9 and 6.7.18, a file with two
+# ⛔ `cyrius lint` EXITS 0 EVEN WITH WARNINGS — verified at 6.6.4, 6.6.6, 6.6.20, 6.7.9, 6.7.18 and 6.7.24, a file with two
 # `warn` lines still returns rc=0. Running it bare, as this block used to, gives a
 # green local gate over code CI then rejects. CI greps stdout instead; so must you.
 fail=0
@@ -87,7 +89,7 @@ grep -nE '\bsandhi_|\btls_[a-z]|\bhttp_[a-z]|\btcp_|\bdynlib_|\brand_[a-z]' \
   dist/prakash.cyr dist/prakash-fft.cyr && echo "TLS leaked into a math-only bundle"
 
 # Or run the whole project sweep in one command — it must exit 0.
-# ⚠ Exit 0 is not enough: at 6.7.18 `cyrius audit` exits 0 even when the bench fails
+# ⚠ Exit 0 is not enough: at 6.7.24 `cyrius audit` exits 0 even when the bench fails
 # to compile (2.15.0 hit it). Read its bench section for `=== 1 passed, 0 failed ===`.
 # `cyrius bench` and `cyrius test` on their own do exit 1 on a compile error.
 cyrius audit

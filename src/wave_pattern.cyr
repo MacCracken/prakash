@@ -10,8 +10,6 @@
 # without hisab compiled them with one `undefined function 'num_fft'` warning, which it
 # could not remove without editing its vendored copy.
 
-fn _pat_r(num, den) { return f64_div(f64_from(num), f64_from(den)); }
-
 # ── Pattern2D ────────
 
 #derive(accessors)
@@ -124,8 +122,7 @@ fn pattern2d_max_intensity(p) {
     # 0 is a routine return from pattern2d_new, diffraction_pattern_2d,
     # diffraction_pattern_circular, psf_from_wavefront, psf_diffraction_limited
     # and interference_pattern, and every sibling accessor already tolerates it.
-    # Without this the first statement is load64(0). 0.0 is also the fold's own
-    # identity, so an absent pattern degrades to "empty, max 0.0".
+    # Without this the first statement is load64(0).
     if (p == 0) { return _PRK_NAN; }
     var data = Pattern2D_data(p);
     var total = Pattern2D_width(p) * Pattern2D_height(p);
@@ -154,11 +151,12 @@ fn pattern2d_normalized(p) {
     var data = Pattern2D_data(p);
     var odata = Pattern2D_data(out);
     if (f64_lt(maxv, 0x39B4484BFEEBC2A0) == 1) {
-        # An 8-byte scalar loop, NOT memcpy: lib/string.cyr's memcpy is
-        # byte-at-a-time (store8 in a while loop) and measured 7.6x SLOWER than
-        # this (48.8us vs 6.4us per 4096 f64). Nor f64v_scale by 1.0 — this
-        # branch is meant to clone values through untouched, and multiplying
-        # would not preserve a NaN payload.
+        # An 8-byte scalar loop, NOT memcpy: below cyrius 6.7.19 lib/string.cyr's
+        # memcpy is byte-at-a-time and measured 7.6x SLOWER than this (48.8us vs
+        # 6.4us per 4096 f64), and a consumer may be on one of those. From 6.7.19 it
+        # moves 8 bytes at a time and is the faster by a quarter, on a grid that is
+        # dark all over. Nor f64v_scale by 1.0 — this branch is meant to clone values
+        # through untouched, and multiplying would not preserve a NaN payload.
         for (var i = 0; i < total; i = i + 1) {
             store64(odata + i * 8, load64(data + i * 8));
         }
@@ -180,11 +178,11 @@ fn pattern2d_normalized(p) {
     # f64v2/f64v4 wrappers are SLOWER than scalar (23.0us / 20.3us per 4096) —
     # their ABI plus per-lane extraction costs more than the arithmetic saves.
     #
-    # ⚠ `f64v_scale` PROCESSES IN PAIRS AND ROUNDS THE COUNT UP: given an odd
-    # count it writes one f64 PAST the end (measured for every odd n in 1..12).
-    # `total` is width*height, which is odd for e.g. 3x5 or 7x7, so the even
-    # prefix is vectorised and the final element done scalar. Without this the
-    # call corrupts the 8 bytes after the grid.
+    # ⚠ UNTIL cyrius 6.7.19 `f64v_scale` ROUNDED AN ODD COUNT UP and wrote one f64
+    # PAST the end (measured for every odd n in 1..12). It honours the count since,
+    # but this source is compiled by the consumer's compiler, and prakash supports
+    # those back to 6.6.13. `total` is width*height, which is odd for e.g. 3x5 or
+    # 7x7, so the even prefix is vectorised and the final element done scalar.
     var vec_n = total - (total % 2);
     if (vec_n > 0) {
         f64v_scale(odata, data, inv, vec_n);
@@ -332,53 +330,16 @@ fn _pat_wl_ok(wl) {
 }
 
 # Piecewise wavelength(nm) -> linear RGB (approx CIE 1931). Writes r,g,b to
-# out+0/+8/+16. Black outside 380..780 nm, and for NaN (2.15.1: NaN fell through every
-# comparison to the last branch and was painted red).
+# out+0/+8/+16: wavelength_to_rgb's channels (_prk_wavelength_rgb in error.cyr; until 2.16.0 a copy of them
+# here). Black outside 380..780 nm, and for NaN (2.15.1: NaN fell through every comparison to the last branch
+# and was painted red).
 fn _pat_wl_to_rgb(nm, out) {
-    if (f64_ge(nm, f64_from(380)) == 0) {
-        store64(out, f64_from(0));
-        store64(out + 8, f64_from(0));
-        store64(out + 16, f64_from(0));
-        return 0;
+    if (f64_ge(nm, f64_from(380)) == 1) {
+        if (f64_le(nm, f64_from(780)) == 1) { return _prk_wavelength_rgb(nm, out); }
     }
-    if (f64_gt(nm, f64_from(780)) == 1) {
-        store64(out, f64_from(0));
-        store64(out + 8, f64_from(0));
-        store64(out + 16, f64_from(0));
-        return 0;
-    }
-    var rr = f64_from(0);
-    var gg = f64_from(0);
-    var bb = f64_from(0);
-    if (f64_lt(nm, f64_from(440)) == 1) {
-        rr = f64_div(f64_neg(f64_sub(nm, f64_from(440))), f64_from(60));
-        bb = F64_ONE;
-    } elif (f64_lt(nm, f64_from(490)) == 1) {
-        gg = f64_div(f64_sub(nm, f64_from(440)), f64_from(50));
-        bb = F64_ONE;
-    } elif (f64_lt(nm, f64_from(510)) == 1) {
-        gg = F64_ONE;
-        bb = f64_div(f64_neg(f64_sub(nm, f64_from(510))), f64_from(20));
-    } elif (f64_lt(nm, f64_from(580)) == 1) {
-        rr = f64_div(f64_sub(nm, f64_from(510)), f64_from(70));
-        gg = F64_ONE;
-    } elif (f64_lt(nm, f64_from(645)) == 1) {
-        rr = F64_ONE;
-        gg = f64_div(f64_neg(f64_sub(nm, f64_from(645))), f64_from(65));
-    } else {
-        rr = F64_ONE;
-    }
-    var factor = F64_ONE;
-    if (f64_lt(nm, f64_from(420)) == 1) {
-        factor = f64_add(_pat_r(3, 10),
-          f64_div(f64_mul(_pat_r(7, 10), f64_sub(nm, f64_from(380))), f64_from(40)));
-    } elif (f64_gt(nm, f64_from(700)) == 1) {
-        factor = f64_add(_pat_r(3, 10),
-          f64_div(f64_mul(_pat_r(7, 10), f64_sub(f64_from(780), nm)), f64_from(80)));
-    }
-    store64(out, f64_mul(rr, factor));
-    store64(out + 8, f64_mul(gg, factor));
-    store64(out + 16, f64_mul(bb, factor));
+    store64(out, f64_from(0));
+    store64(out + 8, f64_from(0));
+    store64(out + 16, f64_from(0));
     return 0;
 }
 

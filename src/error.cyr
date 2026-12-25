@@ -69,7 +69,7 @@ fn prakash_is_ok(code) {
 # it — all 5485 assertions passed either side of the bump — because the shim
 # masks the builtin at exactly the point the table describes.
 #
-# Re-measured on cyrius 6.7.18 / ganita 1.2.15, x86_64 (raw f64 bits), for 2.11.1;
+# Re-measured on cyrius 6.7.24 / ganita 1.5.1, x86_64 (raw f64 bits), for 2.16.0;
 # every row is as it was at 6.6.6 / 1.2.6 (2.4.9):
 #
 #   expression              Cyrius builtin              Rust    shim
@@ -107,7 +107,7 @@ fn _prk_exp(x) {
 # calculation. A consumer's pin decides which builtin the bundle compiles against.
 #
 # ⛔ 2.10.1: THE GUARD OUTLIVES THAT DEFECT, BECAUSE ITS REASON IS THE ARGUMENT, NOT
-# THE BUILTIN. 6.6.9's software sin/cos do the full reduction: measured at 6.7.18,
+# THE BUILTIN. 6.6.9's software sin/cos do the full reduction: measured at 6.7.24,
 # f64_sin(1e300) = -0.81788 and f64_cos(1e300) = -0.57539, both right, and NaN at
 # the infinities. But beyond 2^63 a double's spacing exceeds 2048 while a period is
 # 2*pi, so the argument no longer identifies a physical phase at all. prakash
@@ -306,6 +306,245 @@ fn _prk_pow(base, exp) {
     }
 
     return ganita_f64_pow(base, exp);
+}
+
+# ── Correctly rounded colour approximations (2.16.0) ────────
+# The two approximations that more than one module evaluates, so that each has one body:
+#   - _prk_wavelength_rgb: wavelength_to_rgb (spectral_core) and the spectrum strips (wave_pattern);
+#   - _prk_temperature_rgb: color_temperature_to_rgb (spectral_core) and
+#     br_stellar_temperature_to_rgb (bridge).
+# They are here because this is the one module that every other module and every suite includes.
+#
+# Through 2.15.3 the pieces were evaluated in plain f64, and a channel came out up to 3 ulp
+# (wavelength) and 9 ulp (temperature above 2,500 K) from the exact value's nearest double, and further
+# where blue cancels: 4,156 ulp at 1,905 K. A consumer that narrows a channel to f32 then gets the wrong
+# f32 where the exact value lies that close to an f32 midpoint.
+
+# u*v - p exactly, for p = fl(u*v): Dekker's product with Veltkamp's split by 2^27 + 1
+# (F64_DD_SPLIT). Exact while the operands are below 2^995 (the split cannot overflow) and the error
+# term is not subnormal. wave_beam's Laguerre-Gauss tails use it too, and there both hold at every call
+# whose answer can be nonzero.
+fn _prk_mul_err(u, v, p) {
+    var cu = f64_mul(F64_DD_SPLIT, u);
+    var uh = f64_sub(cu, f64_sub(cu, u));
+    var ul = f64_sub(u, uh);
+    var cv = f64_mul(F64_DD_SPLIT, v);
+    var vh = f64_sub(cv, f64_sub(cv, v));
+    var vl = f64_sub(v, vh);
+    var e = f64_add(f64_sub(f64_mul(uh, vh), p), f64_mul(uh, vl));
+    return f64_add(f64_add(e, f64_mul(ul, vh)), f64_mul(ul, vl));
+}
+
+# (nh + nl) / d, rounded once: the quotient of the high part, corrected by its exact remainder and nl.
+fn _prk_dd_div(nh, nl, d) {
+    var q = f64_div(nh, d);
+    var p = f64_mul(q, d);
+    var rem = f64_sub(f64_sub(nh, p), _prk_mul_err(q, d, p));
+    return f64_add(q, f64_div(f64_add(rem, nl), d));
+}
+
+# The piecewise-linear visible spectrum at w nm into out[0..2]. The caller has checked 380 <= w <= 780.
+# Each piece is a ratio of integers, and so is the fall-off at both ends: 0.3 + 0.7 (w - 380)/40 is
+# (7w - 2540)/400, and 0.3 + 0.7 (780 - w)/80 is (5700 - 7w)/800. Every numerator below is exact in f64
+# (each difference is a multiple of ulp(w) and fits in 53 bits), so one division rounds once. Red below
+# 420 nm is a product of two numerators: _prk_mul_err keeps its low half, and _prk_dd_div then rounds
+# correctly, because a quotient that is no midpoint is at least 2^-102.6 away from one, further than the
+# correction's own rounding (under 2^-106) can move it.
+fn _prk_wavelength_rgb(w, out) {
+    var r = f64_from(0);
+    var g = f64_from(0);
+    var b = f64_from(0);
+    if (f64_lt(w, f64_from(440)) == 1) {
+        var d = f64_sub(f64_from(440), w);
+        if (f64_lt(w, f64_from(420)) == 1) {
+            var f = f64_sub(f64_sub(f64_mul(f64_from(8), w), f64_from(2540)), w);
+            var p = f64_mul(d, f);
+            r = _prk_dd_div(p, _prk_mul_err(d, f, p), f64_from(24000));
+            b = f64_div(f, f64_from(400));
+        } else {
+            r = f64_div(d, f64_from(60));
+            b = F64_ONE;
+        }
+    } elif (f64_lt(w, f64_from(490)) == 1) {
+        g = f64_div(f64_sub(w, f64_from(440)), f64_from(50));
+        b = F64_ONE;
+    } elif (f64_lt(w, f64_from(510)) == 1) {
+        g = F64_ONE;
+        b = f64_div(f64_sub(f64_from(510), w), f64_from(20));
+    } elif (f64_lt(w, f64_from(580)) == 1) {
+        r = f64_div(f64_sub(w, f64_from(510)), f64_from(70));
+        g = F64_ONE;
+    } elif (f64_lt(w, f64_from(645)) == 1) {
+        r = F64_ONE;
+        g = f64_div(f64_sub(f64_from(645), w), f64_from(65));
+    } elif (f64_gt(w, f64_from(700)) == 1) {
+        r = f64_div(f64_add(f64_sub(f64_from(5700), f64_mul(f64_from(8), w)), w), f64_from(800));
+    } else {
+        r = F64_ONE;
+    }
+    store64(out, r);
+    store64(out + 8, g);
+    store64(out + 16, b);
+    return 0;
+}
+
+# One Horner step in double-double: dd <- c + z dd, for |z dd| < |c|. z = zh + zl, c = ch + cl.
+fn _prk_exp_step(zh, zl, ch, cl, dd) {
+    var h = load64(dd);
+    var m = f64_mul(zh, h);
+    var e = f64_add(_prk_mul_err(zh, h, m), f64_add(f64_mul(zh, load64(dd + 8)), f64_mul(zl, h)));
+    var s = f64_add(ch, m);
+    store64(dd, s);
+    store64(dd + 8, f64_add(f64_sub(m, f64_sub(s, ch)), f64_add(e, cl)));
+    return 0;
+}
+
+# e^(zh + zl) as the double-double dd[0] + dd[1], for zh in (-0.78, 0]: the Taylor series to z^13/13! at z/32
+# (the terms from 1/8! up in plain f64, where they are below 2^-53 of the sum), squared five times.
+# Within 2^-100.4 relative over 20,000 random arguments, against 70-digit decimals.
+fn _prk_exp_dd(zh, zl, dd) {
+    var rh = f64_mul(zh, 0x3FA0000000000000);
+    var rl = f64_mul(zl, 0x3FA0000000000000);
+    var t = 0x3DE6124613A86D09;                                         # 1/13!
+    t = f64_add(f64_mul(t, rh), 0x3E21EED8EFF8D898);                    # 1/12!
+    t = f64_add(f64_mul(t, rh), 0x3E5AE64567F544E4);                    # 1/11!
+    t = f64_add(f64_mul(t, rh), 0x3E927E4FB7789F5C);                    # 1/10!
+    t = f64_add(f64_mul(t, rh), 0x3EC71DE3A556C734);                    # 1/9!
+    t = f64_add(f64_mul(t, rh), 0x3EFA01A01A01A01A);                    # 1/8!
+    store64(dd, t);
+    store64(dd + 8, 0);
+    _prk_exp_step(rh, rl, 0x3F2A01A01A01A01A, 0x3B6A01A01A01A01A, dd);  # 1/7!
+    _prk_exp_step(rh, rl, 0x3F56C16C16C16C17, 0xBBEF49F49F49F49F, dd);  # 1/6!
+    _prk_exp_step(rh, rl, 0x3F81111111111111, 0x3C01111111111111, dd);  # 1/5!
+    _prk_exp_step(rh, rl, 0x3FA5555555555555, 0x3C45555555555555, dd);  # 1/4!
+    _prk_exp_step(rh, rl, 0x3FC5555555555555, 0x3C65555555555555, dd);  # 1/3!
+    _prk_exp_step(rh, rl, F64_HALF, 0, dd);
+    _prk_exp_step(rh, rl, F64_ONE, 0, dd);
+    _prk_exp_step(rh, rl, F64_ONE, 0, dd);
+    var h = load64(dd);
+    var l = load64(dd + 8);
+    for (var i = 0; i < 5; i = i + 1) {
+        var p = f64_mul(h, h);
+        var e = f64_add(_prk_mul_err(h, h, p), f64_mul(f64_mul(F64_TWO, h), l));
+        h = f64_add(p, e);
+        l = f64_sub(e, f64_sub(h, p));
+    }
+    store64(dd, h);
+    store64(dd + 8, l);
+    return 0;
+}
+
+# ln((th + tl) - s) as the double-double dd[0] + dd[1], for a difference in [6, 400]. With
+# x = 2^e m, m in [1, 2), and g = f64_ln(m), ln m = g + ln(m e^-g): the second logarithm's argument is 1 + u
+# with u a few ulps of 1, so u itself gives it (u^2/2 is under 2^-100 for a g within 8 ulp). f64_ln's own error
+# is measured and removed, so the answer does not depend on which target's f64_ln this is. Within 2^-100.6
+# absolute over 20,000 random arguments.
+fn _prk_ln_dd(th, tl, s, dd) {
+    var d = f64_sub(th, s);
+    var bb = f64_sub(d, th);
+    var de = f64_add(f64_sub(f64_sub(th, f64_sub(d, bb)), f64_add(s, bb)), tl);
+    var xh = f64_add(d, de);
+    var xl = f64_sub(de, f64_sub(xh, d));
+
+    var e = (xh >> 52) - 1023;
+    var m = (xh & 0x000FFFFFFFFFFFFF) | F64_ONE;
+    var ml = f64_mul(xl, (1023 - e) << 52);
+    var g = f64_ln(m);
+    _prk_exp_dd(f64_neg(g), 0, dd);
+    var h = load64(dd);
+    var p = f64_mul(m, h);
+    var u = f64_add(f64_sub(p, F64_ONE), f64_add(_prk_mul_err(m, h, p),
+        f64_add(f64_mul(m, load64(dd + 8)), f64_mul(ml, h))));
+
+    # e ln 2 + g + u; 0x3C7ABC9E3B39803F is ln 2 - F64_LN2.
+    var fe = f64_from(e);
+    var a = f64_mul(fe, F64_LN2);
+    var lo = f64_add(_prk_mul_err(fe, F64_LN2, a), f64_mul(fe, 0x3C7ABC9E3B39803F));
+    var sum = f64_add(a, g);
+    lo = f64_add(f64_sub(g, f64_sub(sum, a)), f64_add(lo, u));
+    h = f64_add(sum, lo);
+    store64(dd, h);
+    store64(dd + 8, f64_sub(lo, f64_sub(h, sum)));
+    return 0;
+}
+
+# The fit's logarithmic channel, (a ln x - b) / 255 clamped to [0, 1]: a and b are the published
+# coefficients times 10^10, whole numbers, so nothing is rounded before the logarithm. The subtraction is
+# exact: p is above b/2, so |p - b| <= p, and b is a whole number of ulps of p.
+fn _prk_fit_ln(a, b, ln) {
+    var h = load64(ln);
+    var p = f64_mul(a, h);
+    var pl = f64_add(_prk_mul_err(a, h, p), f64_mul(a, load64(ln + 8)));
+    return f64_clamp(_prk_dd_div(f64_sub(p, b), pl, f64_from(2550000000000)), f64_from(0), F64_ONE);
+}
+
+# The fit's power channel, a x^(-n / 10^10) / d clamped to [0, 1], from ln x.
+fn _prk_fit_pow(a, n, d, ln) {
+    var ten10 = f64_from(10000000000);
+    var h = load64(ln);
+    var p = f64_mul(n, h);
+    var pl = f64_add(_prk_mul_err(n, h, p), f64_mul(n, load64(ln + 8)));
+    var q = f64_div(p, ten10);
+    var t = f64_mul(q, ten10);
+    var ql = f64_div(f64_add(f64_sub(f64_sub(p, t), _prk_mul_err(q, ten10, t)), pl), ten10);
+    var dd[16];
+    _prk_exp_dd(f64_neg(q), f64_neg(ql), &dd);
+    h = load64(&dd);
+    p = f64_mul(a, h);
+    pl = f64_add(_prk_mul_err(a, h, p), f64_mul(a, load64(&dd + 8)));
+    return f64_clamp(_prk_dd_div(p, pl, d), f64_from(0), F64_ONE);
+}
+
+# Tanner Helland's fit of a black body's colour, into out[0..2], at t = kelvin/100 held to [10, 400]:
+#   red    t <= 66: 1                                  else 329.698727446 (t - 60)^-0.1332047592 / 255
+#   green  t <= 66: (99.4708025861 ln t - 161.1195681661)/255
+#                                                      else 288.1221695283 (t - 60)^-0.0755148492 / 255
+#   blue   t >= 66: 1    t <= 19: 0                    else (138.5177312231 ln(t - 10) - 305.0447927307)/255
+# (tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html; the seven coefficients were read
+# there for 2.16.0.) NaN in, NaN in every channel.
+#
+# ⛔ Through 2.15.3 the green exponent was -0.07551484937, the Rust crate's literal, where the fit has
+# -0.0755148492: green above 6,600 K was 3 to 10 parts in 10^10 low.
+#
+# Each channel is the exact value's nearest double, but for two limits. The evaluation carries about 2^-98
+# relative, so an exact value within about 2^-44 ulp of a midpoint can go to the other side of it: one random
+# input in some 2^43 is that close. And blue passes through 0 at 1,904.496 K, where the error stays below 2^-98
+# absolute while blue itself goes to 0, so the smaller blue is there, the less the relative figure holds.
+fn _prk_temperature_rgb(kelvin, out) {
+    if (f64_eq(kelvin, kelvin) == 0) {
+        store64(out, _PRK_NAN);
+        store64(out + 8, _PRK_NAN);
+        store64(out + 16, _PRK_NAN);
+        return 0;
+    }
+    var k = f64_clamp(kelvin, f64_from(1000), f64_from(40000));
+    # t = k/100 = th + tl, to 2^-106.
+    var hundred = f64_from(100);
+    var th = f64_div(k, hundred);
+    var p = f64_mul(th, hundred);
+    var tl = f64_div(f64_sub(f64_sub(k, p), _prk_mul_err(th, hundred, p)), hundred);
+    var ln[16];
+    if (f64_gt(k, f64_from(6600)) == 1) {
+        _prk_ln_dd(th, tl, f64_from(60), &ln);
+        store64(out, _prk_fit_pow(f64_from(329698727446), f64_from(1332047592), f64_from(255000000000), &ln));
+        store64(out + 8, _prk_fit_pow(f64_from(2881221695283), f64_from(755148492), f64_from(2550000000000), &ln));
+        store64(out + 16, F64_ONE);
+        return 0;
+    }
+    store64(out, F64_ONE);
+    _prk_ln_dd(th, tl, f64_from(0), &ln);
+    store64(out + 8, _prk_fit_ln(f64_from(994708025861), f64_from(1611195681661), &ln));
+    # The fit jumps to 1 at t = 66: its logarithm gives 0.9903 there. Up to t = 19 the logarithm is below 0 and
+    # would clamp to the same 0; its argument reaches 0 at t = 10.
+    var blue = F64_ONE;
+    if (f64_le(k, f64_from(1900)) == 1) {
+        blue = f64_from(0);
+    } elif (f64_lt(k, f64_from(6600)) == 1) {
+        _prk_ln_dd(th, tl, f64_from(10), &ln);
+        blue = _prk_fit_ln(f64_from(1385177312231), f64_from(3050447927307), &ln);
+    }
+    store64(out + 16, blue);
+    return 0;
 }
 
 # ── Logging (sakshi) ────────

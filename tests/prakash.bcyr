@@ -214,6 +214,10 @@ fn b_sellmeier_n_at() { var r = sellmeier_n_at(_bk7, _rho); return 0; }
 # ── Spectral ────────
 # CIE 1931 wavelength -> sRGB conversion at one wavelength.
 fn b_wavelength_to_rgb() { var r = wavelength_to_rgb(_wl_nm, _err); return 0; }
+# The same into a caller's buffer, without the allocation.
+fn b_wavelength_to_rgb_into() { var r = wavelength_to_rgb_into(_wl_nm, _out3); return 0; }
+# Color temperature -> correctly rounded RGB, into a caller's buffer.
+fn b_color_temperature_into() { color_temperature_to_rgb_into(_temp, _out3); return 0; }
 # Planck spectral radiance at one wavelength and temperature.
 fn b_planck_radiance() { var r = planck_radiance(_wl_m, _temp); return 0; }
 # Single-wavelength lookup into a tabulated SPD (D65).
@@ -1073,6 +1077,8 @@ fn main() {
     bench("ray/sellmeier_n_at", &b_sellmeier_n_at, 200000);
     # ── spectral ──
     bench("spectral/wavelength_to_rgb", &b_wavelength_to_rgb, 200000);
+    bench("spectral/wavelength_to_rgb_into", &b_wavelength_to_rgb_into, 200000);
+    bench("spectral/color_temperature_to_rgb_into", &b_color_temperature_into, 100000);
     bench("spectral/planck_radiance", &b_planck_radiance, 200000);
     bench("spectral/spd_at", &b_spd_at, 200000);
     # ── wave ──

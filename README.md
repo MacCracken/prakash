@@ -4,7 +4,7 @@
 
 Physics of light: ray optics, wave optics, spectral math, lens geometry, atmospheric scattering, and physically-based rendering primitives. Written in [Cyrius](https://github.com/MacCracken/cyrius), ported from Rust (2.0.0). The 2D FFT behind `wave_pattern_fft` comes from [hisab](https://github.com/MacCracken/hisab) — `num_fft` is prakash's single hisab entry point, it ships only in the fft bundle, and the rest, complex arithmetic included, is prakash's own.
 
-Consumed by [ranga](https://github.com/MacCracken/ranga) (spectral/colour — **on Cyrius**, pulling `dist/prakash.cyr` as a git dep at 2.2.8; upgrade notes in [docs/guides/upgrading.md](docs/guides/upgrading.md)). [tanmatra](https://github.com/MacCracken/tanmatra), [soorat](https://github.com/MacCracken/soorat) and [kiran](https://github.com/MacCracken/kiran) use the frozen 1.x Rust crate; only tanmatra has a plan to move to the bundle. Details per consumer: [docs/architecture/overview.md](docs/architecture/overview.md#consumers).
+Consumed by [ranga](https://github.com/MacCracken/ranga) (spectral/colour), [tanmatra](https://github.com/MacCracken/tanmatra) (line spectra), [soorat](https://github.com/MacCracken/soorat) (colours and the BRDF LUT) and [tara](https://github.com/MacCracken/tara) (a star's colour), all four on Cyrius, each pulling `dist/prakash.cyr` as an optional git dep; upgrade notes in [docs/guides/upgrading.md](docs/guides/upgrading.md). [kiran](https://github.com/MacCracken/kiran) uses the frozen 1.x Rust crate. Details per consumer: [docs/architecture/overview.md](docs/architecture/overview.md#consumers).
 
 ## Modules
 
@@ -29,13 +29,13 @@ Consumed by [ranga](https://github.com/MacCracken/ranga) (spectral/colour — **
 name     = "your-project"
 version  = "${file:VERSION}"
 language = "cyrius"
-cyrius   = "6.7.18"
+cyrius   = "6.7.24"
 
 [deps]
 # ganita provides the transcendentals (acos/asin/atan2/pow/sinh/…) and subsumes
 # matrix/linalg. math stays for comparisons/clamp/lerp/min/max + polyfills.
 # This is dist/prakash.deps verbatim — the stdlib folds the core bundle needs in
-# scope, on any stdlib from the cyrius 6.6.13 floor up. At the pinned 6.7.18 the
+# scope, on any stdlib from the cyrius 6.6.13 floor up. At the pinned 6.7.24 the
 # bundle's own `# Requires` block names the nine it really needs, and
 # `include "dist/prakash.cyr"` compiles on its own; on an older stdlib that block is
 # short (6.6.13's bayan does not pull in syscalls or io), so declare this list.
@@ -50,7 +50,7 @@ stdlib = [
 
 [deps.prakash]
 git     = "https://github.com/MacCracken/prakash.git"
-tag     = "2.15.3"
+tag     = "2.16.0"
 modules = ["dist/prakash.cyr"]        # math-only core (no TLS, no hisab)
 # The core compiles warning-free with no hisab: everything in prakash is
 # self-contained except the 2D-FFT surface (diffraction_pattern_2d,
@@ -62,7 +62,7 @@ modules = ["dist/prakash.cyr"]        # math-only core (no TLS, no hisab)
 # modules = ["dist/prakash-fft.cyr"]
 #   [deps.hisab]
 #   git     = "https://github.com/MacCracken/hisab.git"
-#   tag     = "3.4.1"
+#   tag     = "3.6.0"                 # needs cyrius >= 6.7.23; "3.4.1" below that
 #   modules = ["dist/hisab.cyr"]
 #
 # For the AI client instead, pull the ai bundle (adds the sandhi HTTP/TLS stack):
@@ -95,6 +95,8 @@ var transmitted = malus_law(F64_ONE, F64_PI_4);
 
 `f64` values are IEEE-754 bit patterns in `i64`; do arithmetic through `f64_add`/`f64_mul`/`f64_sqrt`/… and compare with `f64_lt`/`f64_gt` (which return `1`/`0`). `Result<T>` becomes an `err_out` pointer (check `prakash_is_ok(load64(err))`); `Option<T>` returns `1`/`0` plus an out-pointer; tuples and `[f64; N]` return through caller-supplied buffers.
 
+A function that returns a fresh struct allocates it, and the default heap does not free ([docs/guides/allocation.md](docs/guides/allocation.md)). For a colour per frame, use the `_into` forms, which write 24 bytes of yours: `wavelength_to_rgb_into`, `color_temperature_to_rgb_into`, `rgb_clamp_into`, `rgb_to_u8_into`, `xyz_to_linear_srgb_into`, `xyz_to_srgb_into`, `spd_to_srgb_into`.
+
 **Errors are reported, not guessed.** A function that cannot answer writes a `PK_ERR_*` code through `err_out` and returns 0, or returns NaN if it is a scalar function. It never returns a plausible-looking number. `err_out` must point to 8 writable bytes: every function writes it first. A null handle, null output buffer or null input buffer is refused rather than dereferenced.
 
 ## Three Bundles
@@ -115,7 +117,7 @@ hisab compiled an `undefined function 'num_fft'` warning; see
 
 ```
 prakash (Cyrius)
-  ├── hisab   (git dep, tag 3.4.1, test scope) — FFT (num_fft), fft bundle only
+  ├── hisab   (git dep, tag 3.6.0, test scope) — FFT (num_fft), fft bundle only
   ├── ganita  (stdlib) — transcendentals + linear algebra
   ├── bayan   (stdlib) — JSON (serialize module)
   ├── sakshi  (stdlib) — logging (trace diagnostics)
@@ -126,10 +128,10 @@ prakash (Cyrius)
 
 ```sh
 cyrius deps                 # resolve the hisab git dep (test scope)
-for f in tests/*.tcyr; do cyrius test "$f"; done   # 14647 assertions, 42 suites
+for f in tests/*.tcyr; do cyrius test "$f"; done   # 15015 assertions, 42 suites
 cyrius distlib --all        # regenerate dist/prakash{,-fft,-ai}.cyr
 ./scripts/sync-deps-sidecar.sh   # then rewrite the dist/*.deps sidecars
-cyrius bench tests/prakash.bcyr                     # 195 benchmarks
+cyrius bench tests/prakash.bcyr                     # 197 benchmarks
 ./scripts/bench-history.sh  # append to the CSV history + benchmarks.md
 ```
 

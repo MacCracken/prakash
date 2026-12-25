@@ -1488,26 +1488,11 @@ fn _bm_lga_k2pi3() { return 0x3FB08345EB45D77E; }
 # half an ulp of it.
 fn _bm_lga_ln2lo() { return 0x3C7ABC9E3B39803F; }
 
-# u*v - p exactly, for p = fl(u*v): Dekker's product with Veltkamp's split by
-# 2^27 + 1 (F64_DD_SPLIT). Exact while the operands are below 2^995 (the split
-# cannot overflow) and the error term is not subnormal — true at every call here
-# whose answer can be nonzero.
-fn _bm_lga_tpe(u, v, p) {
-    var cu = f64_mul(F64_DD_SPLIT, u);
-    var uh = f64_sub(cu, f64_sub(cu, u));
-    var ul = f64_sub(u, uh);
-    var cv = f64_mul(F64_DD_SPLIT, v);
-    var vh = f64_sub(cv, f64_sub(cv, v));
-    var vl = f64_sub(v, vh);
-    var e = f64_add(f64_sub(f64_mul(uh, vh), p), f64_mul(uh, vl));
-    return f64_add(f64_add(e, f64_mul(ul, vh)), f64_mul(ul, vl));
-}
-
 # _bm_lga_wide's subnormal case: x/wn * gn * en * 2^k (wn, gn, en in [1, 2), x
 # in [2^-15, 2^283]) correctly rounded, where the plain product's three roundings,
 # each up to 2^-53 relative, would add up to ~1.5 of the coarser subnormal ulp.
 # The product is carried to ~2^-100 as a double-double (the division's remainder
-# and each multiply's low half by _bm_lga_tpe), its high part is rounded onto the
+# and each multiply's low half by _prk_mul_err), its high part is rounded onto the
 # subnormal grid, and the rounding is then corrected by one step if the residual
 # (high part minus the rounded value, which is exact, plus the low part, a sum that
 # itself rounds) passes half a step. That is correctly rounded for these inputs (g
@@ -1521,11 +1506,11 @@ fn _bm_lga_tpe(u, v, p) {
 fn _bm_lga_subn(x, wn, gn, en, k) {
     var q = f64_div(x, wn);
     var qp = f64_mul(q, wn);
-    var ql = f64_div(f64_sub(f64_sub(x, qp), _bm_lga_tpe(q, wn, qp)), wn);
+    var ql = f64_div(f64_sub(f64_sub(x, qp), _prk_mul_err(q, wn, qp)), wn);
     var mh = f64_mul(q, gn);
-    var ml = f64_add(_bm_lga_tpe(q, gn, mh), f64_mul(ql, gn));
+    var ml = f64_add(_prk_mul_err(q, gn, mh), f64_mul(ql, gn));
     var vh = f64_mul(mh, en);
-    var vl = f64_add(_bm_lga_tpe(mh, en, vh), f64_mul(ml, en));
+    var vl = f64_add(_prk_mul_err(mh, en, vh), f64_mul(ml, en));
     var sh = f64_add(vh, vl);
     var sl = f64_sub(vl, f64_sub(sh, vh));
     # (e + 1023) << 52 is the double 2^e. sh*2^(k+1000) is exact, the step by
@@ -1619,7 +1604,7 @@ fn _bm_lga_out(x, w, g, el) {
 # came out as ~1e-13 of relative error). Such an E is first brought into
 # (-512 ln2, 0] by m multiples of 512 ln2, and 512m is taken out of z: m * 512 ln2 =
 # m*l1 + 512m*(ln2 - F64_LN2) with l1 = F64_LN2 * 512 (exact); m*l1 is formed exactly
-# (_bm_lga_tpe) and added with Knuth's two-sum, and the small second term
+# (_prk_mul_err) and added with Knuth's two-sum, and the small second term
 # (_bm_lga_ln2lo) goes into the low part, so the reduction rounds nothing that the
 # low part does not keep. Before that, an upper bound on log2|V| from the
 # exponent fields: below -1080 the answer is 0 (this also keeps m, and 512m, far
@@ -1638,7 +1623,7 @@ fn _bm_lga_gen(x, w, eh, elo, el, z) {
         var sh = f64_add(eh, ph);
         var bb = f64_sub(sh, eh);
         var sl = f64_add(f64_sub(eh, f64_sub(sh, bb)), f64_sub(ph, bb));
-        var lo = f64_add(sl, _bm_lga_tpe(mf, l1, ph));
+        var lo = f64_add(sl, _prk_mul_err(mf, l1, ph));
         lo = f64_add(lo, f64_add(f64_mul(f64_from(512 * m), _bm_lga_ln2lo()), elo));
         eh = f64_add(sh, lo);
         elo = f64_sub(lo, f64_sub(eh, sh));
@@ -1944,9 +1929,9 @@ fn _bm_lg_amp(beam, p, al, r) {
         x1 = f64_mul(af, lh);
         x2 = f64_mul(af, f64_sub(lq, lh));
     } else {
-        pl = _bm_lga_tpe(q, af, ph);
+        pl = _prk_mul_err(q, af, ph);
         x1 = f64_mul(af, lq);
-        x2 = _bm_lga_tpe(af, lq, x1);
+        x2 = _prk_mul_err(af, lq, x1);
     }
     var lo = x2;
     if (j != 0) {
@@ -1956,7 +1941,7 @@ fn _bm_lg_amp(beam, p, al, r) {
         # exact and the sum rounded once, comes out correctly rounded (checked in the
         # tests), so ye's error is ~2^-80*a*j. Past 2^27 (e^E is then below 2^-10^6
         # unless p is ~10^7): y1 = fl((a*j)*F64_LN2), and ye is its low half
-        # (_bm_lga_tpe) plus (a*j)*(ln2 - F64_LN2). |a*j| < 2^63; f64_from(a*j) rounds
+        # (_prk_mul_err) plus (a*j)*(ln2 - F64_LN2). |a*j| < 2^63; f64_from(a*j) rounds
         # only past 2^53, which takes |j| >= 3 and a >~ 2^43 (a <= 2^52): e^E is then
         # below e^(-10^12), and only a p of order 10^14 — as many recurrence steps —
         # could bring the amplitude back into range.
@@ -1969,7 +1954,7 @@ fn _bm_lg_amp(beam, p, al, r) {
             ye = f64_mul(ajf, f64_add(f64_sub(F64_LN2, lnh), _bm_lga_ln2lo()));
         } else {
             y1 = f64_mul(ajf, F64_LN2);
-            ye = f64_add(_bm_lga_tpe(ajf, F64_LN2, y1), f64_mul(ajf, _bm_lga_ln2lo()));
+            ye = f64_add(_prk_mul_err(ajf, F64_LN2, y1), f64_mul(ajf, _bm_lga_ln2lo()));
         }
         var h0 = f64_add(x1, y1);
         var b0 = f64_sub(h0, x1);

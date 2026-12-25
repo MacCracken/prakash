@@ -184,7 +184,9 @@ assert(_h_bits(_prk_pow(F64_TWO, F64_HALF), 0x3FF6A09E667F3BCC) == 1,
   "KNOWN: pow(2, 0.5) is 1 ULP under Rust's 0x3FF6A09E667F3BCD");
 assert(_h_bits(_prk_pow(0x8000000000000001, f64_from(3)), NZERO) == 1,
   "pow(-5e-324, 3) now underflows to -0.0, matching Rust (+0.0 until 6.6.2)");
-assert(_h_bits(_prk_pow(f64_neg(F64_TWO), F64_HALF), NNAN) == 1,
+# 2.16.0: the NaN, whatever its sign bit. It was 0xFFF8000000000000, x86's own; ganita 1.3.1 (cyrius 6.7.19) gives
+# 0x7FF8000000000000, as aarch64 always did, and IEEE 754 leaves the sign of a NaN open.
+assert((_prk_pow(f64_neg(F64_TWO), F64_HALF) & 0x7FFFFFFFFFFFFFFF) == NAN,
   "control: a non-integral exponent on a negative base is still NaN");
 
 # ── 1e'. the RAW builtins the shims sit in front of (2.4.9) ────────
@@ -974,6 +976,43 @@ if (_rs_p2 != 0) {
     assert_eq(pattern2d_max_intensity(_rs_p2), _rs_m, "the peak is bit-identical after reset + forget");
 }
 
+# ── an allocation scope holds what prakash allocates (2.16.0) ────────
+test_group("2.16.0 allocation_scope");
+# From cyrius 6.7.19 a consumer can route a library's alloc() into an arena of its own and give the
+# arena back after each step (docs/guides/allocation.md). prakash_reset_caches() is part of that
+# recipe as well: what the step built for the first time, tables and diffraction scratch, lies in the
+# arena. The arena is overwritten here before prakash is called again, so a pointer that was kept shows.
+var _sc_al = arena_allocator_growable(65536);
+fn _sc_step() {
+    var p = diffraction_pattern_circular(64, f64_from(10));
+    var j = spd_to_json(spd_blackbody(f64_from(5000)));
+    if (p == 0) { return 0; }
+    if (j == 0) { return 0; }
+    if (Xyz_y(cie_cmf_at(f64_from(555))) != F64_ONE) { return 0; }
+    if (pattern2d_get(p, 32, 32) != _rs_c) { return 0; }
+    return pattern2d_get(p, 40, 29) == _rs_e;
+}
+var _sc_rc = prakash_reset_caches();
+var _sc_used = 0;
+var _sc_good = 0;
+var _sc_in = 0;
+for (var _sc_i = 0; _sc_i < 4; _sc_i = _sc_i + 1) {
+    assert_eq(alloc_push(_sc_al), 0, "the scope opens");
+    _sc_good = _sc_good + _sc_step();
+    _sc_in = alloc_scope_used();
+    assert_eq(alloc_pop(), 0, "the scope closes");
+    _sc_rc = prakash_reset_caches();
+    reset_via(_sc_al);
+    var _sc_open = alloc_push(_sc_al);
+    for (var _sc_k = 0; _sc_k < 64; _sc_k = _sc_k + 1) { memset(alloc(8192), 0x5A, 8192); }
+    _sc_open = alloc_pop();
+    reset_via(_sc_al);
+    if (_sc_i == 0) { _sc_used = alloc_used(); }   # the first step sizes the arena, from the global heap
+}
+assert_eq(_sc_good, 4, "each step gives the centre, an off-axis value and y(555 nm) = 1 bit for bit");
+assert(_sc_in > 64 * 64 * 16, "the step's grid, tables and results were allocated in the scope");
+assert_eq(alloc_used() - _sc_used, 0, "the three steps after the first take nothing from the global heap");
+
 # 2.15.1: a null output pointer or a null input buffer is refused, not written through or
 # read from. Each of these took the process down with SIGSEGV through 2.15.0, the class 2.2.8
 # repaired for multilayer_rt and pbr_integrate_brdf_lut and 2.7.0 for the OTF entry points;
@@ -986,6 +1025,13 @@ assert_eq(atm_sunlight_color(F64_HALF, 0), PK_ERR_INVALID_PARAMETER, "atm_sunlig
 assert_eq(atm_sunset_gradient(F64_HALF, F64_HALF, F64_HALF, 0), PK_ERR_INVALID_PARAMETER,
   "atm_sunset_gradient: null out");
 assert_eq(br_stellar_temperature_to_rgb(f64_from(5800), 0), PK_ERR_INVALID_PARAMETER, "br_stellar: null out");
+assert_eq(xyz_to_linear_srgb_into(xyz_d65_white(), 0), PK_ERR_INVALID_PARAMETER, "xyz_to_linear_srgb_into: null out");
+assert_eq(xyz_to_linear_srgb_into(0, &nb), PK_ERR_INVALID_PARAMETER, "xyz_to_linear_srgb_into: null xyz");
+assert_eq(xyz_to_srgb_into(xyz_d65_white(), 0), PK_ERR_INVALID_PARAMETER, "xyz_to_srgb_into: null out");
+assert_eq(xyz_to_srgb_into(0, &nb), PK_ERR_INVALID_PARAMETER, "xyz_to_srgb_into: null xyz");
+assert_eq(spd_to_srgb_into(0, 0), PK_ERR_INVALID_PARAMETER, "spd_to_srgb_into: null out");
+assert_eq(spd_to_srgb_into(0, &nb), PK_ERR_NONE, "spd_to_srgb_into: a null SPD is answered");
+assert_eq(load64(&nb) | load64(&nb + 8) | load64(&nb + 16), 0, "... with black, as spd_to_srgb answers it");
 assert_eq(br_stellar_temperature_to_rgb(f64_from(5800), &nb), PK_ERR_NONE, "br_stellar: out given");
 assert_eq(lens_depth_of_field(f64_from(50), f64_from(8), _h_frac(3, 100), f64_from(3000), 0), PK_ERR_INVALID_PARAMETER,
   "lens_depth_of_field: null out");

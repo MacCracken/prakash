@@ -1,10 +1,9 @@
 # bridge.cyr -- cross-crate bridges: primitive f64 converters from other AGNOS
 # science crates (bijli EM, tara stellar, badal weather) into prakash optics.
-# Usage: include "lib/bridge.cyr"  (requires ganita for pow; math for ln)
+# Usage: include "lib/bridge.cyr"  (requires error.cyr; ganita for pow)
 #
 # Ported from the Rust `bridge.rs`. All inputs/outputs are primitive f64 (no
-# science-crate deps). c=299792458 m/s; EPSILON_0=8.854187817e-12 (exact hex);
-# stellar-RGB fit coefficients are exact ratios of the Rust literals.
+# science-crate deps). c=299792458 m/s; EPSILON_0=8.854187817e-12 (exact hex).
 
 fn _br_r(num, den) { return f64_div(f64_from(num), f64_from(den)); }
 fn _br_c() { return f64_from(299792458); }
@@ -65,48 +64,13 @@ fn br_refractive_index_cauchy_bk7(wavelength_nm) {
 
 # ── Tara bridges (stellar astrophysics) ────────
 
-# Stellar effective temperature (K) -> RGB [r,g,b] in 0..1, into a 3-f64 buffer. Returns PK_ERR_NONE, or
-# PK_ERR_INVALID_PARAMETER and writes nothing for a null out (2.15.1: it was written through).
+# Stellar effective temperature (K) -> RGB [r,g,b] in 0..1, into a 3-f64 buffer: color_temperature_to_rgb's
+# fit and channels (_prk_temperature_rgb in error.cyr; until 2.16.0 a copy of it here). Returns PK_ERR_NONE,
+# or PK_ERR_INVALID_PARAMETER and writes nothing for a null out (2.15.1: it was written through).
 fn br_stellar_temperature_to_rgb(temperature_k, out) {
     if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
-    var t = f64_clamp(f64_div(temperature_k, f64_from(100)), f64_from(10), f64_from(400));
-    var r = F64_ONE;
-    if (f64_le(t, f64_from(66)) == 0) {
-        var xr = f64_sub(t, f64_from(60));
-        r = f64_clamp(
-          f64_div(f64_mul(_br_r(329698727446, 1000000000),
-              _prk_pow(xr, f64_neg(_br_r(1332047592, 10000000000)))), f64_from(255)),
-          f64_from(0), F64_ONE);
-    }
-    var g = f64_from(0);
-    if (f64_le(t, f64_from(66)) == 1) {
-        g = f64_div(
-          f64_clamp(f64_sub(f64_mul(_br_r(994708025861, 10000000000), f64_ln(t)),
-              _br_r(1611195681661, 10000000000)), f64_from(0), f64_from(255)),
-          f64_from(255));
-    } else {
-        var xg = f64_sub(t, f64_from(60));
-        g = f64_clamp(
-          f64_div(f64_mul(_br_r(2881221695283, 10000000000),
-              _prk_pow(xg, f64_neg(_br_r(7551484937, 100000000000)))), f64_from(255)),
-          f64_from(0), F64_ONE);
-    }
-    var b = F64_ONE;
-    if (f64_ge(t, f64_from(66)) == 1) {
-        b = F64_ONE;
-    } elif (f64_le(t, f64_from(19)) == 1) {
-        b = f64_from(0);
-    } else {
-        var xb = f64_sub(t, f64_from(10));
-        b = f64_div(
-          f64_clamp(f64_sub(f64_mul(_br_r(1385177312231, 10000000000), f64_ln(xb)),
-              _br_r(3050447927307, 10000000000)), f64_from(0), f64_from(255)),
-          f64_from(255));
-    }
-    store64(out, r);
-    store64(out + 8, g);
-    store64(out + 16, b);
-    return 0;
+    _prk_temperature_rgb(temperature_k, out);
+    return PK_ERR_NONE;
 }
 
 # B-V color index -> temperature (K), Ballesteros (2012):
@@ -174,7 +138,10 @@ fn br_absolute_magnitude_to_luminosity(absolute_magnitude) {
 
 # ── Badal bridges (weather/atmosphere) ────────
 
-# Air density (kg/m^3) -> Rayleigh scale factor (1.0 at sea-level 1.225 kg/m^3).
+# Air density (kg/m^3) -> the factor on the Rayleigh scattering COEFFICIENT at that place (1.0 at
+# sea level's 1.225 kg/m^3). Not for an optical depth: that goes with the air above the place, so with the
+# pressure, p/101325 Pa. At 3,000 m in the standard atmosphere the density's ratio is 0.742 and the
+# pressure's 0.692.
 #must_use
 fn br_density_to_rayleigh_scale(density_kg_m3) {
     if (f64_le(density_kg_m3, f64_from(0)) == 1) {
@@ -200,7 +167,12 @@ fn br_cloud_cover_to_diffuse_fraction(cloud_fraction) {
     return f64_add(_br_r(1, 10), f64_mul(_br_r(85, 100), cf));
 }
 
-# Visibility (km) -> Mie extinction coefficient (1/m), Koschmieder: 3.912/V_m.
+# Visibility (km) -> extinction coefficient (1/m), Koschmieder at his contrast of 2%: 3.912/V_m, where
+# 3.912 is ln(1/0.02).
+#   - It is the TOTAL extinction, the air's Rayleigh scattering included. For the Mie part subtract
+#     atm_rayleigh_scattering_coefficient_corrected at 550 nm: that is 6% of the total at 20 km and 29% at 100.
+#   - A meteorological optical range, the visibility that instruments report, is defined at 5% (WMO-No. 8),
+#     so its extinction is ln(20)/V_m = 2.996/V_m: pass 1.306 times the range.
 #must_use
 fn br_visibility_to_extinction(visibility_km) {
     var v_m = f64_mul(visibility_km, f64_from(1000));

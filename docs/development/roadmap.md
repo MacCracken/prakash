@@ -25,17 +25,13 @@ the way ship as patches of the current minor.
 media, the CIE 2006 observer; see `CHANGELOG.md`). The next item is added here with the release
 that carries it and what it is pinned against.
 
-Upstream, not prakash's to change: prakash's own `cyrius deps` still prints `refusing to
-overwrite stdlib leaf 'sakshi'`, because hisab takes sakshi as a package while the `sandhi` leaf
-requires the `sakshi` leaf. Only hisab moving to the stdlib leaf retires it; the two copies are
-byte-identical at the 3.4.1 pin.
-
 ## Constraints — read before optimizing or testing
 
 Each of these rules is a measurement. The CHANGELOG has the story behind each one.
 
 **Performance**
-- **Cost model (cyrius 6.7.18):**
+- **Cost model** (cyrius 6.7.18, on a quiet host; side by side on a busy one, 6.7.24 is no
+  slower on any row, and sin, cos and pow take about half the time):
   - `f64_mul` (~2 ns) and `f64_div` (~4.5 ns) are inline; a user-function call adds
     1–3 ns.
   - The expensive calls are transcendentals: ln ~43 ns, atan2 ~53 ns, exp ~20 ns,
@@ -56,12 +52,15 @@ Each of these rules is a measurement. The CHANGELOG has the story behind each on
 - **Caller buffers:** a caller buffer needs a caller that owns the lifetime.
   `trace_sequential` retains its hits.
 - **Dead ends:**
-  - SIMD is exhausted: only raw `f64v_*` bulk calls help, and `f64v_scale` overruns
-    on odd counts.
+  - SIMD is exhausted: only raw `f64v_*` bulk calls help. Below cyrius 6.7.19 they
+    round an odd count up and write past the end, so the bundle hands them even counts
+    for as long as its floor is older than that (`pattern2d_normalized`).
   - `hvec3_*` in internals costs 2–11%.
   - hisab's quadrature fits no prakash path.
-- **JSON cost:** bayan's cost is string bytes, appended one at a time. Use
-  `str_builder_add_json_str`, which escapes byte-identically.
+- **JSON cost:** the encoders write a name with `str_builder_add_json_str`, which escapes
+  byte-identically to bayan's builder. For an 11-byte name it is the cheaper of the two (318
+  against 375 ns at 6.7.24, no value tree to allocate). For a long string it no longer is:
+  from cyrius 6.7.19 bayan appends a run of plain bytes at once, 9.6 µs for 4 KiB against 75.
 
 **Data and API**
 - **`SellmeierCoefficients`** holds three terms. Measure a least-squares merge
@@ -94,7 +93,8 @@ Each of these rules is a measurement. The CHANGELOG has the story behind each on
 - **Defect classes** (null handles, zero counts) are swept mechanically, one build
   per public function, not by reading.
 - **Upstream defects** are pinned at their defective value, so the assertion fails
-  when upstream fixes them. Example: bayan's 1-ULP decoder mis-round.
+  when upstream fixes them. Example: `f64v_scale` past an odd count, repaired in cyrius
+  6.7.19, turned `tests/simd.tcyr` red at the move to 6.7.24.
 - **Counts and measurements in prose drift:** re-measure them whenever a release
   touches the code or the tests.
 - **Test the source, not the bundle.** Bundle inclusion only answers "does it link"

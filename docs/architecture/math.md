@@ -1039,8 +1039,19 @@ an `N` at another compounds the error. prakash uses standard air throughout,
 550 nm. ⛔ The textbook `n_air = 1.000293` is air at **0 °C**; prakash paired it
 with a ~20 °C N until 2.4.5 and was 12% high in β and τ as a result.
 
+### King Factor
+F_K(λ) = (6 + 3ρₙ) / (6 - 7ρₙ), ρₙ = 0.0279 + 0.000174/λ² (λ in µm)
+
+Air's molecules are not isotropic, and the air scatters F_K times the cross-section above: 1.050 at 400 nm,
+1.049 at 700 nm. ⚠ **The formulas below are without it.** β, τ_R, the transmittance and the sky colours are
+those of the simple cross-section, so τ_R is 7.6% below the published depth at 400 nm and 4.1% at 550 nm
+(Bodhaine et al. 1999, Table 3). The functions with the factor are
+`atm_rayleigh_cross_section_corrected`, `atm_rayleigh_scattering_coefficient_corrected` and
+`atm_optical_depth_rayleigh_corrected`; the last is 3.0% below at 400 nm and 0.7% above at 550 nm, which is the
+one n for the whole band.
+
 ### Rayleigh Scattering Coefficient
-β(λ) = N σ(λ)
+β(λ) = N σ(λ), or N F_K(λ) σ(λ) with the King factor
 
 ### Rayleigh at Altitude
 β(λ,h) = β₀(λ) exp(-h / H_R)
@@ -1058,10 +1069,10 @@ p(cos θ) = (3(1 - g²)(1 + cos²θ)) / (8π(2 + g²)(1 + g² - 2g cos θ)^(3/2)
 m = 1 / (cos θ + 0.50572(96.07995 - θ)^(-1.6364))
 
 ### Optical Depth (Rayleigh)
-τ_R(λ) = β_R(λ) H_R
+τ_R(λ) = β_R(λ) H_R, with β_R of either kind
 
 ### Atmospheric Transmittance
-T(λ,θ) = exp(-(τ_R + τ_M) m(θ))
+T(λ,θ) = exp(-(τ_R + τ_M) m(θ)), with the τ_R that has no King factor
 
 ### Scattering Angle
 cos Θ = cos θ_s cos θ_v + sin θ_s sin θ_v cos(Δφ)

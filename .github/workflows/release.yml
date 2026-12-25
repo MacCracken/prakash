@@ -39,8 +39,10 @@ jobs:
           echo "Version verified: $TAG (cyrius.cyml pulls from VERSION via \${file:VERSION})"
 
       - name: Install Cyrius toolchain
-        # Piped through the UPSTREAM installer, fetched from the pin's own
-        # IMMUTABLE tag, rather than unpacking the release tarball by hand.
+        # Runs the UPSTREAM installer, fetched from the pin's own IMMUTABLE tag,
+        # rather than unpacking the release tarball by hand. Downloaded whole
+        # first, then run: piped into sh, a download that breaks off runs the
+        # part that arrived.
         # The hand-rolled block this replaces had three defects; only the first
         # was visible, and it is a hard failure from 6.5.33 onward:
         #
@@ -67,8 +69,9 @@ jobs:
           CYRIUS_VERSION="$(grep -oP '(?<=^cyrius = ")[^"]+' cyrius.cyml)"
           [ -n "$CYRIUS_VERSION" ] || { echo "::error::no cyrius pin in cyrius.cyml"; exit 1; }
           echo "Installing Cyrius $CYRIUS_VERSION (pin from cyrius.cyml)"
-          curl -sSfL "https://raw.githubusercontent.com/MacCracken/cyrius/$CYRIUS_VERSION/scripts/install.sh" \
-            | CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            "https://raw.githubusercontent.com/MacCracken/cyrius/$CYRIUS_VERSION/scripts/install.sh"
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> $GITHUB_PATH
           echo "CYRIUS_HOME=$HOME/.cyrius" >> $GITHUB_ENV
 

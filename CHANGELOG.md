@@ -2,6 +2,95 @@
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-24 — correctly rounded colours, caller-owned results, the King factor said, cyrius 6.7.24
+
+Five issues from consumers, all closed: three from soorat's port (the colours) and two from badal's reading of the
+weather functions. Toolchain **cyrius 6.7.18 → 6.7.24**, hisab 3.4.1 → 3.6.0. No public name is gone, no signature
+moves, and the bundles still compile from cyrius 6.6.13 up. `docs/guides/upgrading.md` has what a consumer sees.
+
+Suite **14,653 → 15,015 assertions across 42 suites**, 0 failed. `cyrius audit` exits 0 with its bench section passing;
+`deps --verify` 125/125; `#must_use` 587 → **590**, 0 lost; reference coverage 595/595. Benchmarks 195 → **197**.
+`scripts/check-consumer-link.sh` passes with the pinned toolchain and with the stdlib and compiler of 6.6.13 and of 6.7.18.
+
+### Added
+- **`_into` forms of the seven colour conversions**: `wavelength_to_rgb_into`, `color_temperature_to_rgb_into`,
+  `rgb_clamp_into`, `rgb_to_u8_into`, `xyz_to_linear_srgb_into`, `xyz_to_srgb_into`, `spd_to_srgb_into`. Each writes into
+  24 bytes of the caller's, allocates nothing and returns a `PK_ERR_*` code; an error writes nothing. The heap that the
+  allocating forms take is never freed, 24 bytes a call, which a renderer pays for every colour of every frame.
+- **`atm_rayleigh_scattering_coefficient_corrected` and `atm_optical_depth_rayleigh_corrected`**: the sea-level
+  coefficient and the depth with the King factor, beside `atm_rayleigh_cross_section_corrected`. The depth is 0.0977 at
+  550 nm, 0.7% above Bodhaine et al. (1999), and 0.3495 at 400 nm, 3.0% below.
+
+### Fixed — the colours are correctly rounded
+- **`color_temperature_to_rgb`, `br_stellar_temperature_to_rgb`: green above 6,600 K was 3 to 10 parts in 10¹⁰ low.** The
+  exponent was −0.07551484937, the Rust crate's literal; Tanner Helland's is −0.0755148492. The other six coefficients
+  were his already. Narrowed to f32, about one temperature in a hundred there gave the f32 below.
+- **The same two functions and `wavelength_to_rgb` give each channel's exact value, rounded once.** They were up to 9 ulp
+  off for a temperature above 2,500 K, up to 3 ulp for a wavelength, and 4,156 ulp for blue at 1,905 K, next to its zero.
+  Checked on 150,000 seeded temperatures and 150,000 wavelengths against 70-digit decimals and exact rationals: all
+  900,000 channels are the nearest double, on x86_64 and, under qemu, on aarch64. `src/error.cyr` states the two limits
+  of that: an exact value within about 2⁻⁴⁴ ulp of a midpoint, and the immediate neighbourhood of blue's zero.
+- **`spectrum_strip` and `spectrum_strip_range` paint `wavelength_to_rgb`'s colours.** They had a copy of the formula,
+  and the bridge a copy of the temperature's; each formula has one body now, in `src/error.cyr`.
+- **What it costs:** a temperature takes 1.3 µs at 5,778 K and 1.7 µs at 10,000 K, from 0.15 and 0.44 µs. A wavelength
+  takes what it did (57 ns at 550 nm, from 67), except below 420 nm: 108 ns, from 78. (Old and new body in one binary,
+  alternating, the least of 20 runs on a busy x86_64 host.)
+
+### Fixed — found at the move to cyrius 6.7.24
+- **`pbr_split_sum_scale_bias` of a NaN n·v is NaN again.** cyrius 6.7.21 made `f64_min` pass over a NaN operand, and
+  2.15.3 built with it answers an ordinary scale and bias. prakash's other calls of `f64_min` and
+  `f64_max` were read for the same fault: none has it.
+- **JSON integers from 2⁶³ to 2⁶⁴ − 1 decode.** bayan 1.11.2 (cyrius 6.7.19) reads an integer past i64, where it refused
+  the document before, but tags this range apart, and the decoders took the tag for a wrong type.
+
+### Fixed — statements that were not true
+- **The Rayleigh functions leave out the King factor, and now say so**: coefficient, depth, transmittance and sky colours.
+  The comment at the prefactor gave the depth's residuals against Hansen & Travis as −3.1%, +0.3% and +1.8% at 400, 550
+  and 700 nm; those of the depth as it is are −7.5%, −4.3% and −2.8%, and with the factor −2.9%, +0.4% and +1.9%. No value moved.
+- **`br_visibility_to_extinction`** is Koschmieder at a contrast of 2% and gives the total extinction, not the Mie part.
+  The comment says what to subtract, and to pass 1.306 times a meteorological optical range, which is defined at 5%.
+- **`br_density_to_rayleigh_scale`** is for the scattering coefficient, not for an optical depth, which goes with the pressure.
+- The header of `atmosphere.cyr` still named the constants that 2.4.5 replaced. Bodhaine's King factor at 550 nm is
+  1.04882, not the 1.0478 of a test's comment.
+- `docs/architecture/overview.md`, the README and the upgrade guide had tanmatra and soorat on the Rust crate and ranga
+  at 2.2.8. All three are on Cyrius at 2.15.2, and tara at 2.15.3. The overview and a comment in `src/serialize.cyr`
+  also said that bayan's decoder mis-rounds; it has been correctly rounded since bayan 1.5.7.
+- **`docs/guides/upgrading.md` had no word on 2.15.3**, which moved three table cells and so every colour on the 1931
+  observer. It has a section now, one for 2.6.0 to 2.10.0, and a table of every name the core bundle gained since
+  2.5.1, the private ones too: a second definition of a name is only a warning in Cyrius, and the last one wins. 2.16.0
+  adds six private names outside the `_prk_` prefix.
+- **`docs/guides/allocation.md`:** what a JSON encoder allocates depends on the consumer's stdlib, and the figures were
+  those of a stdlib before cyrius 6.7.21. From there a D65 spectrum takes 1,688 bytes where it took 2,576, and an `Rgb` of
+  short decimals 144 where it took 136. The guide has both now. It also called `alloc_reset()` the only way to get memory
+  back in a running process. From cyrius 6.7.19 `alloc_push` holds a step's allocations in an arena; the guide has the
+  recipe and `tests/hardening.tcyr` runs it.
+
+### Changed
+- **cyrius 6.7.24.** The stdlib brings ganita 1.2.15 → 1.5.1 and bayan 1.11.1 → 1.11.7. The table of transcendental edge
+  cases in `src/error.cyr` was measured again and every row stands. Three pinned behaviours of the toolchain moved, and
+  their pins with them:
+  - `f64v_scale` no longer writes past an odd count (cyrius 6.7.19). `pattern2d_normalized` still hands it an even one,
+    for consumers on an older compiler;
+  - a JSON document with a number past the double range is `PK_ERR_PARSE` (bayan 1.11.2), as are a raw control byte in a
+    string and a string that is not UTF-8, which decoded before. `-0` decodes to −0.0;
+  - the NaN of a negative base's fractional power has its sign bit clear (ganita 1.3.1), as it always had on aarch64.
+
+  `f64_min`'s NaN, above, apart, no other optics result was seen to move on x86_64: 380,000 floating-point results of 568
+  functions, recorded while 2.15.3's test suites ran under 6.7.18 and under 6.7.24, differ in that one sign bit. On aarch64
+  `f64_exp` moves by 1 ulp in one result of ten (cyrius 6.7.21), and `planck_radiance` with it.
+- **Speed.** Of the 195 benchmarks that 2.15.3 has too, 194 take less time than 2.15.3 built with 6.7.18: the median row
+  0.62 of it, the three JSON encoders a quarter. The other is `bridge/stellar_temperature_to_rgb`, 0.18 → 1.3 µs, for the
+  correct rounding above. (Each row's least of four alternating runs on a busy x86_64 host.)
+- **hisab 3.6.0** (test scope, and the fft bundle's consumers). It needs cyrius 6.7.23; on an older toolchain a consumer of the
+  fft bundle keeps 3.4.1. It takes sakshi as a stdlib leaf, so prakash's own `cyrius deps` no longer prints
+  `refusing to overwrite stdlib leaf 'sakshi'`. ⚠ **Its `num_fft` moves the last digits of a diffraction pattern or PSF with a
+  side of 2,048 or more**: 277,578 of the 4,194,304 cells of `diffraction_pattern_circular(2048, 300)`, by at most 1.8 × 10⁻¹¹
+  under a peak of 8.0 × 10¹⁰. The sizes tried up to 1,024 keep their bits, and so does every size tried with hisab 3.4.1.
+- `pattern2d_normalized`'s and the roadmap's notes on `memcpy`, the f64v calls, the cost of the transcendentals and JSON
+  strings are measured at 6.7.24.
+- The two workflows download the cyrius installer to a file, with retries, and then run it, where they piped it into `sh`.
+- The LICENSE notice now says version 3 only, as the manifest always did.
+
 ## [2.15.3] - 2026-12-18 — three cells of the standard tables
 
 Found by tara's optics bridge, which compared the CIE 1931 table with the CIE's own data file before standing on it.

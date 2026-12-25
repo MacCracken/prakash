@@ -530,6 +530,24 @@ var _dexact = f64_div(F64_ONE, f64_mul(F64_PI, f64_mul(_pbr_alpha_min(), _pbr_al
 assert(f64_lt(f64_abs(f64_sub(f64_div(pbr_distribution_ggx(F64_ONE, _fd(1, 10000)), _dexact), F64_ONE)),
     _fd(1, 1000000000)), "iso GGX at the alpha floor = 1/(pi*alpha^2) exactly (was 19% low)");
 
+# ── 2.16.0: the split-sum fit of a NaN ────────
+# cyrius 6.7.21 made f64_min pass over a NaN operand, and the fit took its smaller term with it: a NaN n.v came back
+# as an ordinary scale and bias. A NaN in either argument is a NaN out.
+test_group("2.16.0 split-sum fit of NaN");
+var _sn = alloc(16);
+assert_eq(pbr_split_sum_scale_bias(0x7FF8000000000000, F64_HALF, _sn), PK_ERR_NONE, "NaN n.v is answered");
+assert((f64_eq(load64(_sn), load64(_sn)) | f64_eq(load64(_sn + 8), load64(_sn + 8))) == 0, "... NaN, both");
+assert_eq(pbr_split_sum_scale_bias(F64_HALF, 0x7FF8000000000000, _sn), PK_ERR_NONE, "NaN roughness is answered");
+assert((f64_eq(load64(_sn), load64(_sn)) | f64_eq(load64(_sn + 8), load64(_sn + 8))) == 0, "... NaN, both");
+# Both sides of the smaller-of-two: Karis's formula in 40-digit decimals. At n.v = 1 the exponential is the
+# smaller, at n.v = 0.1 and roughness 0.7 the square.
+pbr_split_sum_scale_bias(F64_ONE, _fd(2, 10), _sn);
+_assert_near(load64(_sn), 0x3FEC5852CA1AE3BB, _fd(1, 1000000000000), "scale at n.v 1, roughness 0.2 (exponential)");
+_assert_near(load64(_sn + 8), 0x3F71473EC9985FEA, _fd(1, 1000000000000), "bias at n.v 1, roughness 0.2 (exponential)");
+pbr_split_sum_scale_bias(_fd(1, 10), _fd(7, 10), _sn);
+_assert_near(load64(_sn), 0x3FE2CB7D41743E96, _fd(1, 1000000000000), "scale at n.v 0.1, roughness 0.7 (square)");
+_assert_near(load64(_sn + 8), 0x3F9C52E72DA122FB, _fd(1, 1000000000000), "bias at n.v 0.1, roughness 0.7 (square)");
+
 # ── split-sum fit accuracy, pinned (2.4.9) ────────
 test_group("split_sum_fit_accuracy");
 # The source comment on pbr_split_sum_scale_bias states the fit's max error against

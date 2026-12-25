@@ -30,7 +30,11 @@
 #   PK_ERR_PARSE              the bytes are not well-formed JSON, or the document
 #                             is not the type the decoder needs (bad bytes). From
 #                             bayan 1.11.1 that takes in a duplicate key and a
-#                             leading zero, which used to decode (2.11.1)
+#                             leading zero, which used to decode (2.11.1); from
+#                             bayan 1.11.2 (cyrius 6.7.19) also, anywhere in the
+#                             document, a number past the double range (1e400), a
+#                             raw control byte in a string and a string that is
+#                             not UTF-8
 #   PK_ERR_INVALID_PARAMETER  parsed fine, but a required field is absent or of
 #                             the wrong type (wrong schema)
 #   PK_ERR_ALLOCATION         a caller-sized buffer could not be allocated
@@ -44,6 +48,10 @@
 # because every bayan accessor returns 0 for a missing or wrong-typed node and 0
 # is the bit pattern for 0.0. 2.0.2 made them fail safely; 2.1.0 makes them say
 # why.
+#
+# ⚠ A NAME IS WRITTEN AS THE BYTES IT HOLDS. The encoders escape what JSON must have
+# escaped and copy the rest, so a name that is not UTF-8 makes a document that is not
+# JSON, and from bayan 1.11.2 no decoder here reads it back.
 
 # Returned by lens_type_from_json when the input is not a known lens type.
 # Distinct from LENS_CONVERGING (0) and LENS_DIVERGING (1).
@@ -79,24 +87,33 @@ fn _ser_obj(json, len, err_out) {
     return v;
 }
 
+# 1 for any JSON number. bayan tags `1` JTAG_INT and `1.0` JTAG_FLOAT; an integer from 2^63 to 2^64 - 1
+# is its own tag, 7 (JTAG_UINT, from bayan 1.11.2). ⛔ 2.16.0: without the 7, such an integer was "of the wrong
+# type" while one past 2^64, a JTAG_FLOAT, was read. The literal, because the stdlibs prakash still supports
+# below cyrius 6.7.19 have no such name; there an integer past i64 refuses the document.
+fn _ser_is_num(node) {
+    var tag = bayan_json_v_tag(node);
+    if (tag == JTAG_FLOAT) { return 1; }
+    if (tag == JTAG_INT) { return 1; }
+    if (tag == 7) { return 1; }
+    return 0;
+}
+
 # A decoded number, or PK_ERR_INVALID_PARAMETER and 0.0 if it is not finite: a literal past the
-# double range (1e400) parses to +-inf, and JSON has no infinities, so it is not a value the
-# encoder can have written (2.15.1: 1e400 decoded as +inf, as success).
+# double range (1e400) parsed to +-inf until bayan 1.11.2, which refuses the document, and JSON has no
+# infinities, so it is not a value the encoder can have written (2.15.1: 1e400 decoded as +inf, as success).
 fn _ser_fin(x, err_out) {
     if ((x & 0x7FFFFFFFFFFFFFFF) < 0x7FF0000000000000) { return x; }
     store64(err_out, PK_ERR_INVALID_PARAMETER);
     return f64_from(0);
 }
 
-# Read a required numeric field. JSON integers are accepted as well as floats
-# (bayan tags `1` as JTAG_INT and `1.0` as JTAG_FLOAT; both are valid f64 input).
-# A missing or wrong-typed field, or one past the double range, writes PK_ERR_INVALID_PARAMETER
-# and returns 0.0.
+# Read a required numeric field; an integer is as good as a float. A missing or wrong-typed field, or
+# one past the double range, writes PK_ERR_INVALID_PARAMETER and returns 0.0.
 #must_use
 fn _ser_num(v, key, err_out) {
     var node = bayan_json_v_obj_get_by_cstr(v, key);
-    if (bayan_json_v_is_float(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
-    if (bayan_json_v_is_int(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
+    if (_ser_is_num(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
     store64(err_out, PK_ERR_INVALID_PARAMETER);
     return f64_from(0);
 }
@@ -114,8 +131,7 @@ fn _ser_num(v, key, err_out) {
 fn _ser_num_or_inf(v, key, err_out) {
     var node = bayan_json_v_obj_get_by_cstr(v, key);
     if (bayan_json_v_is_null(node) == 1) { return 0x7FF0000000000000; }
-    if (bayan_json_v_is_float(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
-    if (bayan_json_v_is_int(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
+    if (_ser_is_num(node) == 1) { return _ser_fin(bayan_json_v_float(node), err_out); }
     store64(err_out, PK_ERR_INVALID_PARAMETER);
     return f64_from(0);
 }
@@ -536,15 +552,16 @@ fn spd_to_json(s) {
     # Measured same-binary with interleaved arms: **71.76 -> 67.59 us (-5.8%)**,
     # and allocation volume **6,808 -> 2,576 bytes per call (-62%)** for D65 — the
     # cost tracks the rendered decimal length of the values, not only the sample
-    # count, so at 81 samples it spans 1,464 (F2) to 5,632 (a 5000 K blackbody).
+    # count, so at 81 samples it spans 1,464 (F2) to 5,632 (a 5000 K blackbody); from
+    # cyrius 6.7.21, whose builder grows in place, 1,088 to 3,720.
     # ⚠ The memory figure is the one that matters: prakash's bump allocator NEVER FREES, so
     # every spd_to_json call permanently consumed 6.8 KB. A consumer serializing a
     # few thousand SPDs was giving up ~27 MB it could never get back.
     #
     # ⚠ Grisu2 is UNTOUCHED and deliberately so. `bayan_f64_to_json` is the same
     # renderer the tree path used; it is ~68% of this function's cost and it is
-    # why the EMITTED text is round-trip-correct — decoding is bayan's and is not
-    # always exact, see the file header (2.3.3 measured it at 671 ns against
+    # why the EMITTED text is round-trip-correct — decoding is bayan's, correctly
+    # rounded since bayan 1.5.7, see the file header (2.3.3 measured Grisu2 at 671 ns against
     # 66 ns for the 6-decimal renderer it replaced, which silently flushed
     # |x| < 5e-7 to zero). Only the tree is skipped, never the float path.
     #
@@ -604,11 +621,9 @@ fn spd_from_json(json, len, err_out) {
     }
     for (var i = 0; i < n; i = i + 1) {
         var e = bayan_json_v_arr_get(vals_v, i);
-        if (bayan_json_v_is_float(e) == 0) {
-            if (bayan_json_v_is_int(e) == 0) {
-                store64(err_out, PK_ERR_INVALID_PARAMETER);
-                return 0;
-            }
+        if (_ser_is_num(e) == 0) {
+            store64(err_out, PK_ERR_INVALID_PARAMETER);
+            return 0;
         }
         store64(data + i * 8, _ser_fin(bayan_json_v_float(e), err_out));
     }

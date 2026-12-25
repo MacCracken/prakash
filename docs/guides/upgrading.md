@@ -1,9 +1,16 @@
 # Upgrading a consumer of `dist/prakash.cyr`
 
-For a project that vendors the bundle as a git dependency — today that is
-[ranga](https://github.com/MacCracken/ranga), pinned at **2.2.8** for its optional
-`spectral` profile. Everything below was measured at 2.5.1 against that pin; the
-details of each change are in `CHANGELOG.md`.
+For a project that vendors the bundle as a git dependency: today
+[ranga](https://github.com/MacCracken/ranga), [tanmatra](https://github.com/MacCracken/tanmatra)
+and [soorat](https://github.com/MacCracken/soorat) at **2.15.2** and
+[tara](https://github.com/MacCracken/tara) at **2.15.3**. The next section was measured at 2.5.1
+against ranga's pin of that time, 2.2.8. After it come the releases, newest first: read every section
+above your own pin. 2.6.0 to 2.10.0 share one. "What does move" and the sections after it go back to
+2.2.8 again. The details of each change are in `CHANGELOG.md`.
+
+**Names.** A second function or variable of the same name is a warning in Cyrius, not an error, and the
+last definition wins, prakash's private functions included. [Names each release
+added](#names-each-release-added) lists both kinds.
 
 ## The short version (2.2.8 → 2.5.x)
 
@@ -28,6 +35,84 @@ details of each change are in `CHANGELOG.md`.
   hand at 2.5.1 and is not held by CI; to repeat it, name ranga's current pin:
   `./scripts/check-consumer-link.sh --root ~/Repos/ranga ~/.cyrius/versions/<pin>/bin/cycc`.
   ⚠ From 2.10.1 that passes in full only at cyrius ≥ 6.6.13; see below.
+
+## 2.16.0: correctly rounded colours, caller-owned results, cyrius 6.7.24
+
+No public name is gone and no signature moves. The floor for the bundles stays cyrius 6.6.13; prakash
+itself is built with 6.7.24.
+
+**Values that move.** Pins on these need new digits:
+- **`color_temperature_to_rgb` and `br_stellar_temperature_to_rgb`: green above 6,600 K** is 3 to 10
+  parts in 10¹⁰ higher, because the exponent was a slip of the fit's. Narrowed to f32, about one
+  temperature in a hundred gives the next f32.
+- **The same two functions, `wavelength_to_rgb` and `spectrum_strip*`: the last bits of a channel**,
+  now the exact value's nearest double. Up to 3 ulp for a wavelength and 9 ulp for a temperature above
+  2,500 K; more where blue comes near its zero at 1,904.5 K (4,156 ulp at 1,905 K).
+- **The fft bundle with hisab 3.6.0: the last digits of a pattern or PSF with a side of 2,048 or more.**
+  hisab's `num_fft` keeps its bits up to 1,024 points and moves from 2,048 up. In
+  `diffraction_pattern_circular(2048, 300)` 277,578 of the 4,194,304 cells move, by at most 1.8e-11 under
+  a peak of 8.0e10. With hisab 3.4.1 none of the patterns tried moves a bit, 2,048 included.
+
+Coming from 2.15.2, read 2.15.3 below as well: it moved three table cells.
+
+**What it costs.** A temperature takes 1.3 µs at 5,778 K and 1.7 µs at 10,000 K, where it took 0.15 and 0.44 µs.
+A wavelength takes what it did (57 ns at 550 nm, from 67), except below 420 nm: 108 ns, from 78. (Old and new
+body in one binary, alternating, the least of 20 runs on a busy x86_64 host.) A renderer that wants a colour per
+pixel should tabulate.
+
+**Added.** `wavelength_to_rgb_into`, `color_temperature_to_rgb_into`, `rgb_clamp_into`, `rgb_to_u8_into`,
+`xyz_to_linear_srgb_into`, `xyz_to_srgb_into` and `spd_to_srgb_into` write into 24 bytes of the caller's and
+allocate nothing; `atm_rayleigh_scattering_coefficient_corrected` and `atm_optical_depth_rayleigh_corrected`
+have the King factor.
+
+A name of yours that now collides: one of these nine, one beginning `_prk_`, or one of `_rgb_clamp3`,
+`_rgb_u8_3`, `_ser_is_num`, `_spd_srgb3`, `_wl_visible` and `_xyz_srgb3`. ranga, tanmatra, soorat and tara
+define none of them.
+
+**From the toolchain, when you move your own pin to cyrius 6.7.19 or later** (bayan 1.11.2), whichever
+prakash you are on:
+- a document with a number past the double range (`1e400`), a raw control byte in a string or a string
+  that is not UTF-8 is `PK_ERR_PARSE`, wherever in the document it stands. `1e400` in a field prakash reads
+  was `PK_ERR_INVALID_PARAMETER`, in any other field it was ignored, and the strings decoded;
+- `-0` decodes to -0.0, where it was +0.0;
+- an integer past i64 decodes, where it refused the document. From 2⁶³ to 2⁶⁴ - 1 that takes prakash 2.16.0.
+
+At 6.7.21 or later, `pbr_split_sum_scale_bias` of a NaN n·v answered an ordinary scale and bias on prakash
+2.15.3 and earlier; 2.16.0 gives NaN on every toolchain.
+
+On x86_64 no other optics result was seen to move with the toolchain. In 380,000 floating-point results of
+568 functions, recorded while 2.15.3's test suites ran under 6.7.18 and under 6.7.24, one bit differs: the sign
+of the NaN of a negative base's fractional power, which is clear now. On aarch64 `f64_exp` moves by 1 ulp in one
+result of ten from 6.7.21, and what is built on it moves too, `planck_radiance` by up to 5 ulp in 20,000 samples.
+
+From 6.7.21 a JSON encoder takes a quarter to a third less heap for a prescription or a spectrum, and 8 bytes
+more for a short text: see [allocation.md](allocation.md#json).
+
+**The fft bundle's hisab.** prakash is tested with hisab 3.6.0, which needs cyrius 6.7.23. Below that keep
+3.4.1. prakash calls one function of it, `num_fft`, whose results differ as said above.
+
+## 2.15.3: three cells of the standard tables
+
+No name, signature or toolchain moves. Three cells now have the CIE's published value:
+- `cie_1931_table`, x̄ at 485 nm: 0.05801 → 0.05795;
+- `illuminant_d65` at 640 nm: 83.69 → 83.70;
+- `illuminant_d50` at 540 nm: 100.75 → 100.76.
+
+What a caller sees of it, 2.15.2 against 2.15.3:
+- **`cie_cmf_at` between 480 and 490 nm:** x̄ is lower by up to 6e-5, at 485 nm.
+- **Everything integrated over the 1931 observer**, `spd_to_xyz` and `spd_to_srgb` among it. X of D65, D50,
+  A, F2 and of four black bodies from 3,000 to 9,000 K falls by 1 to 4 parts per million, and the chromaticity x
+  by 3e-7 to 9e-7. The CCT of the result rises by 0.007 to 0.06 K.
+- **`color_rendering_index`** of D65, D50, A, F2 and F11 moves by at most 2.4e-4, and of a black body, tried
+  every 250 K from 1,000 to 12,000 K, by at most 1.3e-4, **except at 5,000 K, where it goes from 98.62 to 100.00.**
+  The reference source is a black body below 5,000 K and daylight from there up, and this source sits on the
+  switch: the CCT found for it was 5,000.000001 K and is 4,999.9994 K. `cri_special` of it rises by 0.6 to 2.7 points.
+  Any source whose CCT comes that close to 5,000 K can change sides. `spectral_band_similarity` switches there too,
+  on a CCT of its own: a black body of 4,997.42 K falls from 99.998 to 98.929.
+- **Integrals of D65 and D50 themselves:** `luminous_flux` of D65 rises by 8e-7 of its value.
+
+Of what ranga calls, `cie_1931_table`, `cie_cmf_at` and `spd_to_xyz` move, and `cct_from_xy`,
+`spd_blackbody` and the white points do not, so its pinned CCTs of D65 and D50 stand.
 
 ## 2.15.2: the FFT surface has its own bundle, and the core compiles warning-free
 
@@ -191,7 +276,7 @@ bundles carry both files.
 
 New API only: nothing existing changes value or signature, and the cyrius pin stays at
 6.7.18. `dist/prakash.cyr` gains `spectral_fluor`. A name of yours that now collides:
-- one beginning `fluor_`, `fret_` or `FLUOR_`;
+- one beginning `fluor_`, `fret_` or `FLUOR_`, or with the private `_flu_` or `_FLU_`;
 - `Donaldson`;
 - `spd_energy_to_photons` or `spd_photons_to_energy`.
 
@@ -279,6 +364,11 @@ comparing bits.
   consumer that already declares bayan is unaffected, but it does not make the bundle
   self-sufficient: declare `dist/prakash.deps`.
 
+## 2.6.0 to 2.10.0: Gaussian beams, image quality, GRIN, diffractive optics, fibers
+
+New API only: no function that 2.5.1 had changes. 2.6.1 and 2.6.2 repaired 2.6.0's own Gaussian-beam module
+at the edges of the double range; ordinary inputs keep their values.
+
 ## What does move
 
 ### On ranga's re-exported surface
@@ -347,3 +437,24 @@ answer NaN rather than 0.0; see the 2.15.1 section.
 `dist/prakash.cyr` is math-only and TLS-free; `dist/prakash-ai.cyr` adds the sandhi
 HTTP client for `ai.cyr`. Pick one. Both names, and the `.deps` sidecars beside
 them, are unchanged since 2.2.8.
+
+## Names each release added
+
+For a consumer that links the core bundle. A struct's accessors begin with its name, so `Donaldson` stands for
+`Donaldson_*` too. 2.10.1, 2.11.1 and 2.15.3 added none.
+
+| Release | Public | Private |
+|---|---|---|
+| 2.16.0 | `atm_optical_depth_rayleigh_corrected`, `atm_rayleigh_scattering_coefficient_corrected`, `color_temperature_to_rgb_into`, `rgb_clamp_into`, `rgb_to_u8_into`, `spd_to_srgb_into`, `wavelength_to_rgb_into`, `xyz_to_linear_srgb_into`, `xyz_to_srgb_into` | `_prk_*`, `_rgb_clamp3`, `_rgb_u8_3`, `_ser_is_num`, `_spd_srgb3`, `_wl_visible`, `_xyz_srgb3` |
+| 2.15.2 | `cie2006_*`, `Cie2006`, `CIE2006_*`, `kerr_*`, `nim_*`, `NimFresnel`, `NIM_*`, `pendry_*`, `shg_*`, `veselago_*` | `_c06_*`, `_C06_*`, `_fd_nim`, `_nim_*`, `_nl_*`, `_NL_*` |
+| 2.15.1 | none | `_bb_fill`, `_bm_out`, `_disp_wl_ok`, `_fib_index_ok`, `_fp_r_ok`, `_fr_h`, `_fresnel_core`, `_lens_radius_ok`, `_pat_wl_ok`, `_pbr_airy`, `_ray_index_ok`, `_ray_snell_sin`, `_ser_fin`, `_spd_integrate3`, `_trace_n_before`, `_xyz_lin3`, `_xyz_srgb_new` (gone in 2.16.0) |
+| 2.15.0 | `fluor_*`, `fret_*`, `FLUOR_*`, `Donaldson`, `spd_energy_to_photons`, `spd_photons_to_energy` | `_flu_*`, `_FLU_*` |
+| 2.14.0 | `aberr_*`, `AberrSums`, `ABERR_*`, `ABERR3_*`, `ABERR5_*` | `_ab_*`, `_abt_*`, `_AB_*` |
+| 2.13.0 | `focus_*`, `FocusLens`, `FOCUS_*` | `_fb_*`, `_fo_*`, `_focus_*`, `_FO_*` |
+| 2.12.0 | `prt_*`, `PrtField`, `PrtStep`, `PrtTraceHit`, `PRT_MATRIX_BYTES`, `fresnel_amplitudes`, `FresnelAmplitudes`, `trace_sequential_prt` | `_prt_*`, `_PRT_NOTHING`, `_fr_cdiv`, `_fr_medium_ok` |
+| 2.11.0 | none | `_prk_cycles_phase` |
+| 2.10.0 | `fiber_*`, `multilayer_rta`, `AbsorbingFilmResult`, `sellmeier_dn_dlambda`, `sellmeier_d2n_dlambda2`, `sellmeier_group_index` | `_diff_*`, `_fib_*`, `_FIB_J01`, `_sellmeier_*` |
+| 2.9.0 | `doe_*`, `grating_order_angle`, `grating_order_count`, `hologram_*`, `volume_grating_new`, `VolumeGrating` | `_doe_*` |
+| 2.8.0 | `grin_*`, `GrinProfile`, `GRIN_*` | `_grin_*` |
+| 2.7.0 | `lens_mtf_seidel`, `lens_mtf_zernike`, `lens_otf_*`, `lens_wavefront_coefficients`, `WavefrontCoefficients` | `_lens_*` |
+| 2.6.0 to 2.6.2 | `beam_*`, `gaussian_*`, `GaussianBeam`, `hermite_poly`, `hg_mode_*`, `laguerre_poly`, `lg_mode_*`, `oam_flux`, `spiral_phase_plate_step` | `_bm_*` |

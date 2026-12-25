@@ -4,7 +4,8 @@
 # dependency resolution against prakash's own manifest.
 #
 # ⚠ WHY THIS EXISTS. ranga vendors dist/prakash.cyr and deliberately omits hisab,
-# whose premultiply_alpha / linear_to_srgb collide with its own, and until 2.5.1
+# whose premultiply_alpha / linear_to_srgb collided with its own (until hisab 3.6.0
+# renamed them) and which it does not need, and until 2.5.1
 # nothing checked that this works: CI's examples run inside prakash's own
 # manifest, so they would pass with the promise broken. This compiles
 # consumer-shaped programs straight through cycc (no `cyrius build`, so no
@@ -27,7 +28,7 @@
 #      block is now verified without hisab in scope, so `include "dist/prakash.cyr"`
 #      needs nothing else at the pin (skipped with --root: the block is the pinned
 #      snapshot's include closure, and 6.6.13's bayan, for one, does not pull in
-#      syscalls or io the way 6.7.18's does);
+#      syscalls or io the way 6.7.24's does);
 #   4. the core bundle does not ship the FFT surface: calling psf_diffraction_limited
 #      is refused for psf_diffraction_limited itself, and no code line in the core
 #      or ai bundle names num_fft;

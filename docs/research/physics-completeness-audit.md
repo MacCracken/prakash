@@ -18,8 +18,10 @@
 > **entire fiber module** (`src/ray_fiber.cyr` — NA, V-number, mode count,
 > single-mode predicate, mode-field diameter); the **entire photometry module**
 > (`src/spectral_photometry.cyr` — photopic and scotopic V(λ), luminous flux);
-> the CIE 1964 and 2015 2°/10° observers; the King correction factor; and the
-> grating equation. Sections 1, 10, 13 and 15 remain implemented.
+> the CIE 1964 and 2015 2°/10° observers; the King correction factor (in the
+> cross section; since 2.16.0 also in a corrected sea-level coefficient and
+> optical depth beside the plain ones); and the grating equation.
+> Sections 1, 10, 13 and 15 remain implemented.
 >
 > ⛔ **Three claims describe things prakash does NOT have and never will in this
 > form.** The bijli Gaussian-beam / ABCD re-exports and the bijli Mie solver were

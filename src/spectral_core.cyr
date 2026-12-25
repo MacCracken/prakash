@@ -61,10 +61,26 @@ fn rgb_white() { return rgb_new(F64_ONE, F64_ONE, F64_ONE); }
 #must_use
 fn rgb_clamp(c) {
     if (c == 0) { return 0; }
-    return rgb_new(
-      f64_clamp(Rgb_r(c), f64_from(0), F64_ONE),
-      f64_clamp(Rgb_g(c), f64_from(0), F64_ONE),
-      f64_clamp(Rgb_b(c), f64_from(0), F64_ONE));
+    var o = alloc(sizeof(Rgb));
+    if (o == 0) { return 0; }
+    _rgb_clamp3(c, o);
+    return o;
+}
+
+# rgb_clamp into the caller's Rgb, which may be c itself; nothing allocated. Returns PK_ERR_NONE, or
+# PK_ERR_INVALID_PARAMETER and writes nothing for a null c or out.
+fn rgb_clamp_into(c, out) {
+    if (c == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _rgb_clamp3(c, out);
+    return PK_ERR_NONE;
+}
+
+fn _rgb_clamp3(c, out) {
+    Rgb_set_r(out, f64_clamp(Rgb_r(c), f64_from(0), F64_ONE));
+    Rgb_set_g(out, f64_clamp(Rgb_g(c), f64_from(0), F64_ONE));
+    Rgb_set_b(out, f64_clamp(Rgb_b(c), f64_from(0), F64_ONE));
+    return 0;
 }
 
 # 8-bit sRGB channels (0-255).
@@ -90,10 +106,24 @@ fn rgb_to_u8(c) {
     if (c == 0) { return 0; }
     var u = alloc(sizeof(RgbU8));
     if (u == 0) { return 0; }
-    RgbU8_set_r(u, _r_sat_u8(f64_clamp(Rgb_r(c), f64_from(0), F64_ONE)));
-    RgbU8_set_g(u, _r_sat_u8(f64_clamp(Rgb_g(c), f64_from(0), F64_ONE)));
-    RgbU8_set_b(u, _r_sat_u8(f64_clamp(Rgb_b(c), f64_from(0), F64_ONE)));
+    _rgb_u8_3(c, u);
     return u;
+}
+
+# rgb_to_u8 into the caller's RgbU8 (any 24 bytes, c's own included); nothing allocated. Returns
+# PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER and writes nothing for a null c or out.
+fn rgb_to_u8_into(c, out) {
+    if (c == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _rgb_u8_3(c, out);
+    return PK_ERR_NONE;
+}
+
+fn _rgb_u8_3(c, out) {
+    RgbU8_set_r(out, _r_sat_u8(f64_clamp(Rgb_r(c), f64_from(0), F64_ONE)));
+    RgbU8_set_g(out, _r_sat_u8(f64_clamp(Rgb_g(c), f64_from(0), F64_ONE)));
+    RgbU8_set_b(out, _r_sat_u8(f64_clamp(Rgb_b(c), f64_from(0), F64_ONE)));
+    return 0;
 }
 
 # Rec. 709 luminance: 0.2126*r + 0.7152*g + 0.0722*b.
@@ -109,61 +139,45 @@ fn rgb_luminance(c) {
 
 # ── Wavelength -> RGB ────────
 
-# Piecewise-linear CIE approximation. Writes PK_ERR_WAVELENGTH_RANGE (returns 0)
-# outside 380-780 nm (NaN also fails the range test).
+# 1 if a wavelength (nm) is in 380-780 nm; NaN is not.
+fn _wl_visible(wavelength_nm) {
+    if (f64_ge(wavelength_nm, spec_visible_min_nm()) == 0) { return 0; }
+    return f64_le(wavelength_nm, spec_visible_max_nm());
+}
+
+# Piecewise-linear CIE approximation, each channel correctly rounded (2.16.0; _prk_wavelength_rgb in
+# error.cyr). Writes PK_ERR_WAVELENGTH_RANGE (returns 0) outside 380-780 nm (NaN also fails the range test).
 #must_use
 fn wavelength_to_rgb(wavelength_nm, err_out) {
     _prk_trace("wavelength_to_rgb");
     store64(err_out, PK_ERR_NONE);
-    var in_range = 0;
-    if (f64_ge(wavelength_nm, spec_visible_min_nm()) == 1) {
-        if (f64_le(wavelength_nm, spec_visible_max_nm()) == 1) {
-            in_range = 1;
-        }
-    }
-    if (in_range == 0) {
+    if (_wl_visible(wavelength_nm) == 0) {
         store64(err_out, PK_ERR_WAVELENGTH_RANGE);
         return 0;
-    }
-
-    var w = wavelength_nm;
-    var r = f64_from(0);
-    var g = f64_from(0);
-    var b = f64_from(0);
-    if (f64_lt(w, f64_from(440)) == 1) {
-        r = f64_div(f64_neg(f64_sub(w, f64_from(440))), f64_sub(f64_from(440), f64_from(380)));
-        b = F64_ONE;
-    } elif (f64_lt(w, f64_from(490)) == 1) {
-        g = f64_div(f64_sub(w, f64_from(440)), f64_sub(f64_from(490), f64_from(440)));
-        b = F64_ONE;
-    } elif (f64_lt(w, f64_from(510)) == 1) {
-        g = F64_ONE;
-        b = f64_div(f64_neg(f64_sub(w, f64_from(510))), f64_sub(f64_from(510), f64_from(490)));
-    } elif (f64_lt(w, f64_from(580)) == 1) {
-        r = f64_div(f64_sub(w, f64_from(510)), f64_sub(f64_from(580), f64_from(510)));
-        g = F64_ONE;
-    } elif (f64_lt(w, f64_from(645)) == 1) {
-        r = F64_ONE;
-        g = f64_div(f64_neg(f64_sub(w, f64_from(645))), f64_sub(f64_from(645), f64_from(580)));
-    } else {
-        r = F64_ONE;
-    }
-
-    var factor = F64_ONE;
-    if (f64_lt(w, f64_from(420)) == 1) {
-        factor = f64_add(_r(3, 10),
-          f64_div(f64_mul(_r(7, 10), f64_sub(w, f64_from(380))), f64_sub(f64_from(420), f64_from(380))));
-    } elif (f64_gt(w, f64_from(700)) == 1) {
-        factor = f64_add(_r(3, 10),
-          f64_div(f64_mul(_r(7, 10), f64_sub(f64_from(780), w)), f64_sub(f64_from(780), f64_from(700))));
     }
 
     # 2.4.9: a failed allocation used to return 0 with err_out still PK_ERR_NONE,
     # so a caller that checked prakash_is_ok() then dereferenced null. A null
     # handle must be distinguishable from a success (CLAUDE.md).
-    var c = rgb_new(f64_mul(r, factor), f64_mul(g, factor), f64_mul(b, factor));
-    if (c == 0) { store64(err_out, PK_ERR_ALLOCATION); }
+    var c = alloc(sizeof(Rgb));
+    if (c == 0) {
+        store64(err_out, PK_ERR_ALLOCATION);
+        return 0;
+    }
+    _prk_wavelength_rgb(wavelength_nm, c);
     return c;
+}
+
+# wavelength_to_rgb into the caller's Rgb (any 24 bytes): the same channels, nothing allocated. Returns
+# PK_ERR_NONE, or PK_ERR_WAVELENGTH_RANGE outside 380-780 nm and for NaN, or PK_ERR_INVALID_PARAMETER for a
+# null out; an error writes nothing.
+#must_use
+fn wavelength_to_rgb_into(wavelength_nm, out) {
+    _prk_trace("wavelength_to_rgb_into");
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    if (_wl_visible(wavelength_nm) == 0) { return PK_ERR_WAVELENGTH_RANGE; }
+    _prk_wavelength_rgb(wavelength_nm, out);
+    return PK_ERR_NONE;
 }
 
 # ── Blackbody radiation ────────
@@ -215,51 +229,25 @@ fn wien_peak(temperature_k) {
     return f64_div(_r(2897771955, 1000000000000), temperature_k);
 }
 
-# Color temperature (Kelvin) -> RGB via Tanner Helland's algorithm.
+# Color temperature (Kelvin) -> RGB via Tanner Helland's algorithm, held to 1,000-40,000 K, each channel
+# correctly rounded (2.16.0; the fit and the limits of that are at _prk_temperature_rgb in error.cyr). NaN
+# gives NaN channels; 0 on allocation failure.
 #must_use
 fn color_temperature_to_rgb(kelvin) {
     _prk_trace("color_temperature_to_rgb");
-    var temp = f64_clamp(f64_div(kelvin, f64_from(100)), f64_from(10), f64_from(400));
+    var c = alloc(sizeof(Rgb));
+    if (c == 0) { return 0; }
+    _prk_temperature_rgb(kelvin, c);
+    return c;
+}
 
-    var r = F64_ONE;
-    # Negate `temp <= 66` rather than testing `temp > 66`: the two agree for
-    # every finite input, but on a NaN both comparisons are false, and Rust's
-    # `if temp <= 66.0 { 1.0 } else { ... }` takes the ELSE branch there.
-    # bridge.cyr's copy of this fit already negates; this keeps them identical.
-    if (f64_le(temp, f64_from(66)) == 0) {
-        var xr = f64_sub(temp, f64_from(60));
-        r = f64_clamp(
-          f64_div(f64_mul(_r(329698727446, 1000000000),
-              _prk_pow(xr, f64_neg(_r(1332047592, 10000000000)))), f64_from(255)),
-          f64_from(0), F64_ONE);
-    }
-
-    var g = f64_from(0);
-    if (f64_le(temp, f64_from(66)) == 1) {
-        g = f64_div(f64_clamp(
-            f64_sub(f64_mul(_r(994708025861, 10000000000), f64_ln(temp)), _r(1611195681661, 10000000000)),
-            f64_from(0), f64_from(255)), f64_from(255));
-    } else {
-        var xg = f64_sub(temp, f64_from(60));
-        g = f64_clamp(
-          f64_div(f64_mul(_r(2881221695283, 10000000000),
-              _prk_pow(xg, f64_neg(_r(7551484937, 100000000000)))), f64_from(255)),
-          f64_from(0), F64_ONE);
-    }
-
-    var b = F64_ONE;
-    if (f64_ge(temp, f64_from(66)) == 1) {
-        b = F64_ONE;
-    } elif (f64_le(temp, f64_from(19)) == 1) {
-        b = f64_from(0);
-    } else {
-        var xb = f64_sub(temp, f64_from(10));
-        b = f64_div(f64_clamp(
-            f64_sub(f64_mul(_r(1385177312231, 10000000000), f64_ln(xb)), _r(3050447927307, 10000000000)),
-            f64_from(0), f64_from(255)), f64_from(255));
-    }
-
-    return rgb_new(r, g, b);
+# color_temperature_to_rgb into the caller's Rgb (any 24 bytes): the same channels, nothing allocated.
+# Returns PK_ERR_NONE, or PK_ERR_INVALID_PARAMETER and writes nothing for a null out.
+fn color_temperature_to_rgb_into(kelvin, out) {
+    _prk_trace("color_temperature_to_rgb_into");
+    if (out == 0) { return PK_ERR_INVALID_PARAMETER; }
+    _prk_temperature_rgb(kelvin, out);
+    return PK_ERR_NONE;
 }
 
 # ── Frequency & photon energy ────────

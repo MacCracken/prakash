@@ -2221,7 +2221,8 @@ assert(_lg61_rel(_bm_lg_amp(mkb61, 0, 1600, 0x4038173908037DE2), 0x11CAB9CC26980
 assert_eq(_mkw61(0x0170000000000000, f64_mul(F64_PI, 0x0170000000000000)), 0x0170000000000000, "L39: beam radius bits");
 assert(_lg61_rel(_bm_lg_amp(mkb61, 0, 15, 0x0000000000000216), 0x40BF1DE504846101, REL15_61),
   "L39: LG_0,15 = 7965.8946001755547");
-assert_eq(_mkw61(0x0010000000000000, f64_mul(F64_PI, 0x0000000000100000)), 0x0000001000000DEC, "GN3: beam radius bits");
+var sub61 = 0x0000000000100000;     # the subnormal 2^-1054, in a variable: cycc 6.7.24 takes the literal for an integer
+assert_eq(_mkw61(0x0010000000000000, f64_mul(F64_PI, sub61)), 0x0000001000000DEC, "GN3: beam radius bits");
 assert(_lg61_rel(_bm_lg_amp(mkb61, 20, 100, 0x0000000000580AFE), 0x2138B0F6A86A9805, REL14_61),
   "GN3: LG_20,100 = 1.2068838294310355e-148");
 assert_eq(_mkw61(0x7E70000000000000, f64_mul(F64_PI, 0x7E82000000000000)), 0x7E78000000000000, "L26: beam radius bits");
@@ -2342,7 +2343,7 @@ assert(_lg61_sub1(_bm_lg_amp(zb61, 0, 0, 0x00000000568862F9), 0x0000000000000003
   "GN1: LG_0,0 = 1.284570720912854e-323");
 
 test_group("lg_2_6_1_dekker_branch");
-# |l| >= 2^26 takes the Dekker branch (pl and x2 by _bm_lga_tpe). The LG_0,-2^52 pin
+# |l| >= 2^26 takes the Dekker branch (pl and x2 by _prk_mul_err). The LG_0,-2^52 pin
 # sits at q = s/a = 1 exactly, where pl = x2 = 0: these two are off that fixed point.
 # Still not reached: the |a*j| >= 2^27 sub-branch, which needs p ~ 1e7 to be nonzero.
 # LG_0,150000000 at w = 1, s = 149998500.00375 (q = 0.99999, j = 0)

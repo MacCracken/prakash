@@ -446,7 +446,11 @@ fn pbr_split_sum_scale_bias(n_dot_v, roughness, out) {
     # 2^(-9.28 * n.v) via exp: the shim handles the infinities, and the exponent
     # here is always finite and non-positive.
     var e = _prk_exp(f64_mul(f64_mul(f64_neg(_pbr_r(928, 100)), ndv), _pbr_ln2()));
-    var a004 = f64_add(f64_mul(f64_min(f64_mul(rx, rx), e), rx), ry);
+    # The smaller of the two, by a comparison and not f64_min: cyrius 6.7.21 made f64_min pass over a NaN
+    # operand, and a NaN n.v then came back as an ordinary scale and bias.
+    var a = e;
+    if (f64_lt(f64_mul(rx, rx), e) == 1) { a = f64_mul(rx, rx); }
+    var a004 = f64_add(f64_mul(a, rx), ry);
     var scale = f64_add(f64_mul(f64_neg(_pbr_r(104, 100)), a004), rz);
     var bias = f64_add(f64_mul(_pbr_r(104, 100), a004), rw);
     store64(out, f64_clamp(scale, f64_from(0), F64_ONE));

@@ -42,7 +42,7 @@ assert(f64_lt(beta550, _fd(1, 10000)), "beta < 1e-4");
 # calibration error lived here until 2.4.5: `beta > 1e-6 && beta < 1e-4` spans two
 # decades. These pin the VALUE against published sea-level figures instead.
 # beta_R(550 nm) for standard air is 1.162e-5 /m WITH the King correction; this
-# function is the uncorrected one, so the target is 1.162e-5 / 1.0478 = 1.109e-5.
+# function is the uncorrected one, so the target is 1.162e-5 / 1.048 = 1.109e-5.
 # 3% covers the model's fixed-n approximation; the pre-2.4.5 constants were 11.8% out.
 _assert_near(beta550, _fd(1109, 100000000), _fd(333, 1000000000), "beta(550) = 1.109e-5 /m (published, uncorrected)");
 # The same number stated as the repaired model's own output, so a drift in either
@@ -294,12 +294,12 @@ for (var wl = 400; wl <= 700; wl = wl + 50) {
     assert(f64_lt(f64_abs(f64_sub(fk, _fd(1048, 1000))), _fd(1, 100)), "king factor ~ 1.048");
 }
 assert(f64_gt(atm_king_factor(WL), F64_ONE), "king factor > 1");
-# ⚠ Checked at 2.4.5 and left alone. Bodhaine et al. (1999) give F_K(air, 550 nm) =
-# 1.0478; this module's rho_n = 0.0279 + 0.000174/l^2 yields 1.04909, +0.12%. The
-# 0.000174 wavelength term could not be verified against a primary source, and the
-# discrepancy is 100x smaller than the constant defect 2.4.5 repaired, so the formula
-# stands and the disagreement is pinned rather than hidden.
-_assert_near(atm_king_factor(WL), _fd(104909, 100000), _fd(1, 10000), "king factor(550) = 1.04909 (published 1.0478)");
+# ⚠ Checked at 2.4.5 and left alone: this module's rho_n = 0.0279 + 0.000174/l^2 yields
+# 1.04909 at 550 nm. The 0.000174 wavelength term could not be verified against a primary
+# source. Bodhaine et al. (1999), Eqs. (5), (6) and (23), give 1.04882 for air with 360 ppm
+# of CO2, so the factor is 0.03% high. (Until 2.16.0 this said 1.0478 and 0.12%; that figure
+# is not theirs.)
+_assert_near(atm_king_factor(WL), _fd(104909, 100000), _fd(1, 10000), "king factor(550) = 1.04909 (published 1.04882)");
 var sig_u = atm_rayleigh_cross_section(WL);
 var sig_c = atm_rayleigh_cross_section_corrected(WL);
 assert(f64_gt(sig_c, sig_u), "corrected > uncorrected");
@@ -312,4 +312,39 @@ assert(f64_eq(_amn, _amn) == 0, "air mass of NaN: NaN (was the horizon's 37.92)"
 var _z60 = f64_div(F64_PI, f64_from(3));
 assert_eq(atm_air_mass(f64_neg(_z60)), atm_air_mass(_z60), "air mass at -60 deg = at +60 deg (was 1.99948)");
 _assert_near(atm_air_mass(_z60), 0x3FFFE89F9F4427A3, _fd(1, 1000000000000), "Kasten-Young at 60 deg: 1.99429");
+
+# ── 2.16.0: the coefficient and the depth with the King factor ────────
+# Against Bodhaine et al. (1999), Table 3 (sea level, 45 deg N, 360 ppm CO2), which is what the air's depth is.
+# The model's one index for the whole band leaves 3.0% at 400 nm and 0.7% at 550.
+test_group("2.16.0 Rayleigh depth with the King factor");
+fn _rel_err(got, want) { return f64_div(f64_abs(f64_sub(got, want)), want); }
+var _w400 = _fd(4, 10000000);
+var _w700 = _fd(7, 10000000);
+assert(f64_lt(_rel_err(atm_optical_depth_rayleigh_corrected(WL), _fd(97069, 1000000)), _fd(1, 100)),
+  "tau_R(550) with the factor: within 1% of 0.097069");
+assert(f64_lt(_rel_err(atm_optical_depth_rayleigh_corrected(_w400), _fd(36022, 100000)), _fd(35, 1000)),
+  "tau_R(400) with the factor: within 3.5% of 0.36022");
+assert(f64_lt(_rel_err(atm_optical_depth_rayleigh_corrected(_w700), _fd(36424, 1000000)), _fd(25, 1000)),
+  "tau_R(700) with the factor: within 2.5% of 0.036424");
+# The depth without it, which no value of 2.16.0 moves, and its distance from the same table: what the comments say.
+_assert_near(atm_optical_depth_rayleigh(_w400), _fd(332894, 1000000), _fd(1, 1000000), "tau_R(400) without: 0.332894");
+_assert_near(_rel_err(atm_optical_depth_rayleigh(_w400), _fd(36022, 100000)), _fd(76, 1000), _fd(1, 1000),
+  "... 7.6% below the table");
+_assert_near(_rel_err(atm_optical_depth_rayleigh(WL), _fd(97069, 1000000)), _fd(41, 1000), _fd(1, 1000),
+  "tau_R(550) without: 4.1% below the table");
+_assert_near(atm_rayleigh_scattering_coefficient_corrected(WL), _fd(11495, 1000000000), _fd(1, 1000000000),
+  "beta_R(550) with the factor: 1.1495e-5 /m");
+# The factor is in one place only: coefficient and depth differ by the scale height, 8,500 m.
+_assert_near(f64_div(atm_optical_depth_rayleigh_corrected(_w400), atm_rayleigh_scattering_coefficient_corrected(_w400)),
+  f64_from(8500), _fd(1, 1000000), "depth / coefficient = 8,500 m");
+# What a caller who puts the factor into the transmittance gets, at 80 deg: 0.5033 at 550 nm where
+# atm_atmospheric_transmittance, without it, gives 0.5163, and 0.1233 at 400 nm for 0.1353.
+fn _tr_king(w, z) {
+    return _prk_exp(f64_neg(f64_mul(f64_add(atm_optical_depth_rayleigh_corrected(w), atm_optical_depth_mie()),
+          atm_air_mass(z))));
+}
+_assert_near(atm_atmospheric_transmittance(WL, _rad(80)), _fd(5163, 10000), _fd(1, 10000), "T(550, 80 deg) without");
+_assert_near(_tr_king(WL, _rad(80)), _fd(5033, 10000), _fd(1, 10000), "T(550, 80 deg) with");
+_assert_near(atm_atmospheric_transmittance(_w400, _rad(80)), _fd(1353, 10000), _fd(1, 10000), "T(400, 80 deg) without");
+_assert_near(_tr_king(_w400, _rad(80)), _fd(1233, 10000), _fd(1, 10000), "T(400, 80 deg) with");
 var r = assert_summary();

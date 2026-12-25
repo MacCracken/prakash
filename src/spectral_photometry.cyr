@@ -296,7 +296,9 @@ fn luminous_flux_scotopic(spd) {
 #
 # ⛔ Call this IMMEDIATELY AFTER the stdlib's `alloc_reset()`, or prakash returns
 # silent zeros. See `_cie_reset_caches` for the reproduction: the photopic peak
-# reads 1.0 before a reset and 0.0 after, with no error reported.
+# reads 1.0 before a reset and 0.0 after, with no error reported. The same goes for
+# the reset of an arena that prakash allocated in through `alloc_push` (cyrius 6.7.19;
+# docs/guides/allocation.md).
 #
 # ⚠ Placement is forced by bundle order, not by taste. All 21 cached tables live
 # in spectral_cie (19) and this module (2), and `cyrius distlib` concatenates

@@ -5,7 +5,7 @@ description = "prakash — optics and light simulation (ray optics, wave optics,
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/prakash"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 src = "src/main.cyr"
@@ -207,22 +207,18 @@ stdlib = [
 # consumers declare [deps.hisab] themselves. As a production dep it reached every
 # consumer's resolve (cyrius walks a dependency's deps, but never its test-scope
 # ones): each vendored hisab's 3.6 MB, which nothing included, and hisab's own
-# [deps.sakshi] package, which the resolver refuses over the sakshi stdlib leaf
-# with a warning on every resolve. Test scope also keeps hisab out of distlib's
-# compile-verify, so the generated dist/*.deps sidecars and `# Requires` blocks are
-# now verified the way a consumer links, without hisab.
-# ⚠ prakash's OWN resolve still prints the sakshi warning: the test pass resolves
-# hisab and its sakshi package, and the sandhi leaf requires the sakshi leaf. The
-# two copies are byte-identical at this pin (sha256 8a819554…, sakshi 2.5.10), and
-# the stdlib snapshot wins. Only hisab can retire it, by taking sakshi as a stdlib
-# leaf instead of a package. 2.6.8 was the collision-hardening patch (FLOAT_RENDER_BUF stack-array
+# [deps.sakshi] package, which the resolver refused over the sakshi stdlib leaf
+# with a warning on every resolve (hisab takes sakshi as a leaf since 3.4.2, so
+# prakash's own resolve is silent too, from 2.16.0). Test scope also keeps hisab out
+# of distlib's compile-verify, so the generated dist/*.deps sidecars and `# Requires`
+# blocks are now verified the way a consumer links, without hisab.
+# 2.6.8 was the collision-hardening patch (FLOAT_RENDER_BUF stack-array
 # -> alloc; ERR_* -> HSB_ERR_) that let hisab co-compile with the sandhi/TLS
-# stack pulled by [lib.ai]; both properties still hold in 3.4.1, which pins
-# cyrius 6.7.18 itself and sakshi 2.5.10 / ganita 1.2.15 to match its stdlib.
-# 3.4.0 retired 27 public names (docs/guides/migration-3.4.md in hisab); none is
-# one prakash calls.
-# ⚠ hisab >= 3.1.0 requires cyrius >= 6.6.3 (`public struct` + `#derive`) —
-# stated by hisab only from 3.2.1; prakash has been above that floor since 2.3.0.
+# stack pulled by [lib.ai]; both properties still hold in 3.6.0, which pins this
+# manifest's cyrius. 3.4.0 retired 27 public names, 3.5.0 16 and 3.6.0 renamed four
+# colour functions; none is one prakash calls.
+# ⚠ 3.6.0 needs cyrius >= 6.7.23, prakash's own bundles only >= 6.6.13. A consumer of
+# the fft bundle on an older toolchain takes hisab 3.4.1 (README, Quick Start).
 #
 # ⚠ 3.0.0 IS A BREAKING RELEASE AND THE BREAK REACHES prakash. hisab replaced
 # the integer-error-code convention with the stdlib `Result<T, E>` across 48
@@ -234,11 +230,11 @@ stdlib = [
 #
 # ⚠ The ganita `f64_pow` domain change described in src/error.cyr's shim block
 # dates from 1.1.4 and prakash re-measured it at 2.2.4 rather than inheriting the
-# claim. Re-measured at 1.2.5 (2.3.0), 1.2.6 (2.4.1), 1.2.14 (2.10.1) and 1.2.15 (2.11.0): ganita
+# claim. Re-measured at 1.2.5 (2.3.0), 1.2.6 (2.4.1), 1.2.14 (2.10.1), 1.2.15 (2.11.0) and 1.5.1 (2.16.0): ganita
 # still answers 0.0 / 1.0 / +inf for a zero base, bit-for-bit, so the shim's
 # zero-base branch stays a redundant pin rather than a live repair.
 [deps.hisab]
 git = "https://github.com/MacCracken/hisab.git"
-tag = "3.4.1"
+tag = "3.6.0"
 modules = ["dist/hisab.cyr"]
 scope = "test"
